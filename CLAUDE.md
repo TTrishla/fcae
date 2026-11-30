@@ -1,0 +1,71 @@
+# FCAE: project context for Claude Code
+
+## What this is
+
+FCAE (Foundation, Customer Atlas, Expansion) is a product I am building. It turns a small business's customer transactions into a ranked growth plan with dollar figures. Three products:
+
+1. **Data Foundation:** cleans and completes client data (data check, customer key, location, categories).
+2. **Customer Atlas + Market Insight:** who the customers are, penetration by zip code against the target market, benchmark against the client's own best zip codes.
+3. **Expansion Blueprint:** where to grow, what each area is worth, a 5-year view.
+
+This repo is the product: pipelines, SQL, ML, the AI layer, API, docs and website. Right now we are building an end-to-end working model **locally on synthetic data**. It moves to Microsoft Fabric later, at scale.
+
+## Principles
+
+- **Data engineering computes every number.** The AI layer (ML, RAG, LangGraph agents, MCP) comes later and sits on top of the gold tables. AI never computes a metric.
+- **Local first:** Python + DuckDB. Keep SQL as standard as possible so it ports to Fabric.
+- **Medallion layers:** raw → bronze → silver → gold.
+- **Synthetic data only.** Never real client data. Never secrets in the repo.
+- **Reproducible:** generators are seeded. Data files are generated, never committed.
+- **Multi-client:** one config file per client; every silver and gold table carries `client_name` (no `client_id` column).
+
+## Repo layout
+
+Create a folder only in the step that first needs it. No empty placeholder folders.
+
+- `config/` client configs (`config/clients/`) and pipeline settings
+- `data/synthetic/generator/` synthetic data generators
+- `data/raw/`, `data/warehouse/` generated output, never committed
+- `pipelines/` pipeline code (bronze now; silver and gold later)
+- `docs/build/` step specs, `docs/data/` data dictionary; `docs/private/` is git-ignored
+- `tests/` pytest tests
+- `Makefile`, `requirements.txt`, `pyproject.toml`, `.env.example`
+- Later steps add their own folders (e.g. `sql/gold/`, `ml/`, `ai/`, `api/`, `website/`, `fabric/` for Fabric Git integration)
+
+## Conventions
+
+- Python 3.11+, dependencies pinned in `requirements.txt`, type hints, small functions.
+- Paths and settings come from config files, never hard-coded.
+- Bronze stores every column as text, exactly as received, plus metadata columns.
+- Tests with pytest under `tests/`. Every step ends with passing tests.
+- A Makefile target for every step.
+- Never commit anything under `data/raw/`, `data/warehouse/`, or any `*.duckdb`, `*.csv`, `*.xlsx` file.
+
+## Demo clients (fictional)
+
+| client_id | Business | Data quality | Rows |
+| --- | --- | --- | --- |
+| `demo_foodhub` | Regional food hub distributor, B2B (grocers, restaurants, schools, food banks) and B2C (households ordering online) | Very good | ~1,000 transaction lines |
+| `demo_spa` | Day spa, mostly walk-in customers | Very poor, real-world problems | ~2,000 transaction lines |
+
+## Current step
+
+**Focus: `demo_foodhub` only, raw → bronze → silver → gold, then pause.**
+
+`demo_spa` is parked: keep its config, generator and raw data as they are, but build nothing new for it until told.
+
+| Layer | Status | Scope for demo_foodhub |
+| --- | --- | --- |
+| Raw | Done | Spec: `docs/build/step-01-raw-bronze.md` |
+| Bronze | Next | Loader exists (step 1 spec); confirm and finish it for the food hub |
+| Silver | After bronze | Lean: data quality checks and getting the data ready for gold. No extra modelling or enrichment |
+| Gold | After silver | The star schema from the BRD's "Data model: client transaction tables" section (`docs/private/master-brd.md`) |
+
+Decisions for demo_foodhub (agreed):
+
+- Silver is one table with: `client_name`, `client_location`, `client_address`, `client_latitude`, `client_longitude`, `customer_id`, `customer_name`, `customer_segment` (b2b / b2c for now), `address_1`, `address_2`, `zipcode`, `city`, `state`, `analytic_address` (full address), `latitude`, `longitude`, `geocode_level` (street or zip), `invoice_number`, `line_id`, `invoice_date`, `product_service_category`, `product_service_sub_category`, `revenue` (net; discounts and refunds negative), `quantity`.
+- Synthetic street names won't geocode, so points are zip centers; `geocode_level` shows it.
+- Gold works on product category only. Never use sub-category in gold until the user confirms.
+
+After gold, stop and wait. Refinements come later.
+Do not build ML, AI, the API or the website yet.

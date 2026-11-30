@@ -1,0 +1,8 @@
+# Shared pipeline settings. Paths are relative to the repo root.
+paths:
+  raw_root: data/raw
+  warehouse: data/warehouse/fcae.duckdb
+  clients_dir: config/clients
+bronze:
+  schema: bronze
+  ops_schema: ops

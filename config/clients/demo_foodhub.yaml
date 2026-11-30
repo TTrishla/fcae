@@ -1,0 +1,41 @@
+# Fictional demo client. Synthetic data only.
+client_id: demo_foodhub
+display_name: Lakeshore Harvest Food Hub
+industry: Fresh produce and local food distribution
+naics: "424480"
+business_model: both   # b2b (invoicing) and b2c (online orders)
+
+client_locations:
+  - client_location_id: LOC-01
+    location_name: Lakeshore Harvest Warehouse
+    location_type: HQ
+    street_address: 1850 Columbus Rd
+    city: Cleveland
+    state: OH
+    zip_code: "44113"
+
+sources:
+  - source_system: invoicing
+    file_format: csv
+    file_pattern: "invoicing_*.csv"
+    channel: b2b
+  - source_system: online_orders
+    file_format: csv
+    file_pattern: "online_orders_*.csv"
+    channel: b2c
+  - source_system: customers
+    file_format: csv
+    file_pattern: "customers_*.csv"
+  - source_system: products
+    file_format: csv
+    file_pattern: "products_*.csv"
+
+generator:
+  module: foodhub
+  seed: 424480
+  load_date: "2026-11-29"
+  start_date: "2023-12-01"
+  end_date: "2026-11-28"
+  row_target: 1000          # invoicing + online_orders lines
+  b2b_share: 0.70
+  region: Northeast Ohio

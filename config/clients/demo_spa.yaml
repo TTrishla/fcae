@@ -1,0 +1,47 @@
+# Fictional demo client. Synthetic data only.
+client_id: demo_spa
+display_name: Stillwater Day Spa
+industry: Day spa (massage, facials, body treatments, nails)
+naics: "812199"   # Other personal care services: to be verified
+business_model: b2c
+
+client_locations:
+  - client_location_id: FRE-01
+    location_name: Stillwater Fremont
+    location_type: store
+    street_address: 3415 Fremont Ave N
+    city: Seattle
+    state: WA
+    zip_code: "98103"
+  - client_location_id: BAL-02
+    location_name: Stillwater Ballard
+    location_type: store
+    street_address: 5320 Ballard Ave NW
+    city: Seattle
+    state: WA
+    zip_code: "98107"
+
+sources:
+  - source_system: pos_old
+    file_format: csv
+    file_pattern: "pos_old_*.csv"
+  - source_system: pos_new
+    file_format: csv
+    file_pattern: "pos_new_*.csv"
+  - source_system: bookings
+    file_format: csv
+    file_pattern: "bookings_*.csv"
+  - source_system: gift_cards
+    file_format: xlsx
+    file_pattern: "gift_cards_*.xlsx"
+    sheet: Gift Card Log
+
+generator:
+  module: spa
+  seed: 812199
+  load_date: "2026-11-29"
+  start_date: "2024-12-01"
+  migration_date: "2025-12-01"   # pos_old before, pos_new from this date
+  end_date: "2026-11-28"
+  row_target: 2000               # pos_old + pos_new lines
+  region: Seattle, WA
