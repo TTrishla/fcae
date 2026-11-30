@@ -59,7 +59,7 @@ Create a folder only in the step that first needs it. No empty placeholder folde
 | Raw | Done | Spec: `docs/build/step-01-raw-bronze.md` |
 | Bronze | Done | One combined table. Spec: `docs/build/step-02-foodhub-bronze-silver-gold.md` |
 | Silver | Done | Lean: data quality checks and getting the data ready for gold. No extra modelling or enrichment |
-| Gold | Done | The star schema from the BRD's "Data model: client transaction tables" section (`docs/private/master-brd.md`) |
+| Gold | Done (+ 4 Customer Atlas views: arc_cd, new_vs_repeat, purchase_frequency, seasonality) | The star schema from the BRD's "Data model: client transaction tables" section (`docs/private/master-brd.md`) |
 
 Decisions for demo_foodhub (agreed):
 
@@ -69,5 +69,5 @@ Decisions for demo_foodhub (agreed):
 
 Database: `fcae_client1_foodhub` (one per client), schemas `bronze_fcae_foodhub`, `silver_fcae_foodhub`, `gold_fcae_foodhub`, `ops`.
 
-**Paused after gold.** Wait for the user before refining or starting anything new.
+**Next:** choose a report platform (Power BI Desktop is Windows-only; no Fabric trial for now) that can later connect to the website. Then build the report on the gold tables and views. Wait for the user's choice.
 Do not build ML, AI, the API or the website yet.

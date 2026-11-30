@@ -67,3 +67,7 @@ silver:
   customer_segment_by_channel:   # b2b / b2c for now; finer segments later
     b2b: b2b
     b2c: b2c
+
+# Customer Atlas view settings (approved on the strategy approval form).
+atlas:
+  frequent_months: 3        # distinct months in a year that make a customer Frequent

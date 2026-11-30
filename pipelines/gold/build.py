@@ -14,6 +14,8 @@ from pipelines.common.warehouse import RunLogEntry, connect, log_run, new_run_id
 from pipelines.silver.build import silver_table, sql_str
 
 PIPELINE = "gold_build"
+ATLAS_VIEWS = ["vw_current_region_arc_cd", "vw_customer_new_vs_repeat", "vw_customer_purchase_frequency",
+               "vw_seasonality"]
 GOLD_TABLES = ["dim_date", "dim_customer_segment", "dim_location", "dim_client_location", "dim_customer",
                "dim_product_services", "fact_transaction"]
 
@@ -51,7 +53,10 @@ def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tup
                                            region=client.get("region", "").replace("'", "''"),
                                            client_locations_values=client_locations_values(client)))
             check_reconciles(con, client)
-            counts = {t: con.execute(f"SELECT count(*) FROM {gold}.{q(t)}").fetchone()[0] for t in GOLD_TABLES}
+            run_sql_script(con, render_sql(settings, "gold/atlas_views.sql", gold=gold,
+                                           frequent_months=str(int(client["atlas"]["frequent_months"]))))
+            counts = {t: con.execute(f"SELECT count(*) FROM {gold}.{q(t)}").fetchone()[0]
+                      for t in GOLD_TABLES + ATLAS_VIEWS}
             entry = RunLogEntry(PIPELINE, name, "silver", client["silver"]["table"], "success", rows_in,
                                 counts["fact_transaction"])
             log_run(con, client, run_id, entry, started, now())

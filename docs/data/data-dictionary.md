@@ -229,3 +229,73 @@ Rows kept out of silver, and which check rejected them.
 | `file_row_number` | BIGINT |
 | `invoice_id` | VARCHAR |
 | `line_id` | VARCHAR |
+
+## Customer Atlas views (`gold_fcae_foodhub`)
+
+### `vw_current_region_arc_cd`
+
+ARC and CD per product category, last 12 months (ASP when under a year of data).
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `category` | VARCHAR |
+| `category_revenue` | DECIMAL(38,2) |
+| `category_customers` | BIGINT |
+| `total_customers` | BIGINT |
+| `metric_basis` | VARCHAR |
+| `arc` | DOUBLE |
+| `cd` | DOUBLE |
+| `arc_x_cd` | DOUBLE |
+| `window_start` | TIMESTAMP |
+| `window_end` | DATE |
+
+### `vw_customer_new_vs_repeat`
+
+Per customer, last 3 years: purchase_type (One-time / Repeat) and customer_status (New / Current / Previous).
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `customer_id` | VARCHAR |
+| `customer_name` | VARCHAR |
+| `segment_name` | VARCHAR |
+| `purchase_dates` | BIGINT |
+| `first_purchase` | DATE |
+| `last_purchase` | DATE |
+| `revenue` | DECIMAL(38,2) |
+| `purchase_type` | VARCHAR |
+| `customer_status` | VARCHAR |
+
+### `vw_customer_purchase_frequency`
+
+Per customer per year: purchase dates, active months, purchase_pattern (One-time / Burst / Occasional / Frequent).
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `customer_id` | VARCHAR |
+| `customer_name` | VARCHAR |
+| `segment_name` | VARCHAR |
+| `year` | BIGINT |
+| `purchase_dates` | BIGINT |
+| `active_months` | BIGINT |
+| `avg_days_between` | DOUBLE |
+| `first_purchase` | DATE |
+| `last_purchase` | DATE |
+| `purchase_pattern` | VARCHAR |
+
+### `vw_seasonality`
+
+Average revenue and customers per calendar month, with seasonal index; split by category and segment ('All' = total).
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `category` | VARCHAR |
+| `segment_name` | VARCHAR |
+| `month` | BIGINT |
+| `years_of_data` | BIGINT |
+| `avg_monthly_revenue` | DOUBLE |
+| `avg_monthly_customers` | DOUBLE |
+| `seasonal_index` | DOUBLE |
