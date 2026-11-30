@@ -57,9 +57,9 @@ Create a folder only in the step that first needs it. No empty placeholder folde
 | Layer | Status | Scope for demo_foodhub |
 | --- | --- | --- |
 | Raw | Done | Spec: `docs/build/step-01-raw-bronze.md` |
-| Bronze | Next | Loader exists (step 1 spec); confirm and finish it for the food hub |
-| Silver | After bronze | Lean: data quality checks and getting the data ready for gold. No extra modelling or enrichment |
-| Gold | After silver | The star schema from the BRD's "Data model: client transaction tables" section (`docs/private/master-brd.md`) |
+| Bronze | Done | One combined table. Spec: `docs/build/step-02-foodhub-bronze-silver-gold.md` |
+| Silver | Done | Lean: data quality checks and getting the data ready for gold. No extra modelling or enrichment |
+| Gold | Done | The star schema from the BRD's "Data model: client transaction tables" section (`docs/private/master-brd.md`) |
 
 Decisions for demo_foodhub (agreed):
 
@@ -67,5 +67,7 @@ Decisions for demo_foodhub (agreed):
 - Synthetic street names won't geocode, so points are zip centers; `geocode_level` shows it.
 - Gold works on product category only. Never use sub-category in gold until the user confirms.
 
-After gold, stop and wait. Refinements come later.
+Database: `fcae_client1_foodhub` (one per client), schemas `bronze_fcae_foodhub`, `silver_fcae_foodhub`, `gold_fcae_foodhub`, `ops`.
+
+**Paused after gold.** Wait for the user before refining or starting anything new.
 Do not build ML, AI, the API or the website yet.

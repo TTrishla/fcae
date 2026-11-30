@@ -1,5 +1,7 @@
 # Step 1: raw folder and bronze layer
 
+> **Update:** the bronze design below (shared `fcae.duckdb`, one table per source) was replaced in step 2 by one database per client and one combined bronze table. See `step-02-foodhub-bronze-silver-gold.md`. The raw sections still apply.
+
 Goal: generate synthetic data for two demo clients, land it in a raw folder, and load it into a bronze layer, exactly as received, with full load tracking. No cleaning happens in this step.
 
 ## 1. Client configs

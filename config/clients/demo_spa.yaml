@@ -1,5 +1,6 @@
 # Fictional demo client. Synthetic data only.
 client_id: demo_spa
+status: parked          # raw only for now; no bronze/silver/gold until resumed
 display_name: Stillwater Day Spa
 industry: Day spa (massage, facials, body treatments, nails)
 naics: "812199"   # Other personal care services: to be verified

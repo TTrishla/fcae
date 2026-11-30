@@ -1,8 +1,13 @@
 # Shared pipeline settings. Paths are relative to the repo root.
 paths:
   raw_root: data/raw
-  warehouse: data/warehouse/fcae.duckdb
+  warehouse_dir: data/warehouse        # one DuckDB file per client: <database>.duckdb
+  reference_dir: data/reference        # downloaded reference data, never committed
   clients_dir: config/clients
-bronze:
-  schema: bronze
-  ops_schema: ops
+  sql_dir: sql
+
+reference:
+  zip_centroids:
+    # US Census Gazetteer, ZCTA internal points (public domain).
+    url: https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_zcta_national.zip
+    file: 2024_Gaz_zcta_national.txt

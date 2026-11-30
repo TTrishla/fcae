@@ -5,6 +5,7 @@ docs/private/
 # Generated data: never commit
 data/raw/
 data/warehouse/
+data/reference/
 *.duckdb
 *.duckdb.wal
 *.csv

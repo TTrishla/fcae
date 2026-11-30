@@ -1,9 +1,11 @@
 # Fictional demo client. Synthetic data only.
 client_id: demo_foodhub
+status: active          # active clients run through bronze, silver and gold
 display_name: Lakeshore Harvest Food Hub
 industry: Fresh produce and local food distribution
 naics: "424480"
 business_model: both   # b2b (invoicing) and b2c (online orders)
+region: Northeast Ohio
 
 client_locations:
   - client_location_id: LOC-01
@@ -39,3 +41,29 @@ generator:
   row_target: 1000          # invoicing + online_orders lines
   b2b_share: 0.70
   region: Northeast Ohio
+
+# One database per client; one schema per layer.
+warehouse:
+  database: fcae_client1_foodhub
+  schemas:
+    bronze: bronze_fcae_foodhub
+    silver: silver_fcae_foodhub
+    gold: gold_fcae_foodhub
+    ops: ops
+
+# Bronze is one combined table: transaction lines stacked, with the matching
+# customer and product columns attached. Values stay raw text.
+bronze:
+  table: transactions
+  transaction_sources: [invoicing, online_orders]
+  lookups:
+    - source: customers
+      key: customer_id
+    - source: products
+      key: product_id
+
+silver:
+  table: transactions
+  customer_segment_by_channel:   # b2b / b2c for now; finer segments later
+    b2b: b2b
+    b2c: b2c
