@@ -71,5 +71,7 @@ Database: `fcae_client1_foodhub` (one per client), schemas `bronze_fcae_foodhub`
 
 Semantic model: done. Cube in `semantic/` reads the gold Parquet exports; every measure carries its DAX in `meta.dax` for the later Power BI model. See `semantic/README.md`.
 
+Decision (AI layer, later): the MCP server calls Cube for measures (revenue, ARC, CD %...) and gold views for classifications (customer status, purchase pattern, seasonality). Agents never compute a metric themselves.
+
 **Next:** reports in Evidence (prototype first), reading from the semantic model. Power BI comes later, from the same model. Wait for the user before starting.
 Do not build ML, AI, the API or the website yet.
