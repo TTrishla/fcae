@@ -1,0 +1,4 @@
+# Superset for FCAE reports. Install with: make superset-setup
+# constraints-6.1.0.txt = Superset 6.1.0 pinned dependencies (apache/superset requirements/base.txt)
+apache-superset==6.1.0
+psycopg2-binary==2.9.13

@@ -73,5 +73,12 @@ Semantic model: done. Cube in `semantic/` reads the gold Parquet exports; every 
 
 Decision (AI layer, later): the MCP server calls Cube for measures (revenue, ARC, CD %...) and gold views for classifications (customer status, purchase pattern, seasonality). Agents never compute a metric themselves.
 
-**Next:** reports in Evidence (prototype first), reading from the semantic model. Power BI comes later, from the same model. Wait for the user before starting.
-Do not build ML, AI, the API or the website yet.
+**Approach:** `demo_foodhub` is the ideal client and the blueprint (wireframe) every other client follows. Finish it end to end first; `demo_spa` is un-parked later, not now.
+
+**Plan, in order:**
+1. Reports in **Apache Superset** (free, open source; installed in `reporting/superset/`, `make superset` → http://localhost:8088) for the 4 Customer Atlas analyses: product value (ARC/CD), new vs repeat, buying pattern, seasonality. Superset connects to the Cube semantic model (Cube's SQL API). Superset is installed; **the user will describe how the dashboards should be built: wait for that before building any.** Evidence was dropped (its open-source version is no longer developed). No reports built from scratch: use free tools connected to Cube. **← current**
+2. Host the reports on a website.
+3. Plan how ML and AI plug in (BRD AI plan), then build.
+
+The full data quality report and scorecard are not needed for the blueprint yet.
+Power BI comes later, from the same semantic model. Do not build ML or AI until step 3.

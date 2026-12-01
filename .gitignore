@@ -24,3 +24,8 @@ __pycache__/
 semantic/node_modules/
 semantic/.env
 semantic/.cubestore/
+
+# Superset (reports)
+reporting/superset/.venv/
+reporting/superset/.env
+reporting/superset/superset_home/
