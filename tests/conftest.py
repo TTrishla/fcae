@@ -21,7 +21,7 @@ from pipelines.silver import build as silver
 @pytest.fixture(scope="session")
 def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
     root = tmp_path_factory.mktemp("fcae")
-    return load_settings(raw_root=root / "raw", warehouse_dir=root / "warehouse")
+    return load_settings(raw_root=root / "raw", warehouse_dir=root / "warehouse", exports_dir=root / "exports")
 
 
 @pytest.fixture(scope="session")

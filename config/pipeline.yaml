@@ -3,6 +3,7 @@ paths:
   raw_root: data/raw
   warehouse_dir: data/warehouse        # one DuckDB file per client: <database>.duckdb
   reference_dir: data/reference        # downloaded reference data, never committed
+  exports_dir: data/exports            # gold as Parquet for the semantic model, never committed
   clients_dir: config/clients
   sql_dir: sql
 

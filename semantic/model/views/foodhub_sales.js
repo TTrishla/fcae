@@ -1,0 +1,17 @@
+// What report tools see: one sales view over the star schema
+// (like the fields pane of a Power BI semantic model).
+view(`sales`, {
+  description: `Food hub sales: measures from the fact, attributes from every dimension.`,
+  cubes: [
+    { join_path: fact_transaction, includes: [`revenue`, `quantity`, `lines`, `invoices`, `buyers`, `arc`,
+      `all_buyers`, `cd_pct`, `arc_x_cd`, `invoice_id`] },
+    { join_path: fact_transaction.dim_date, prefix: false, includes: [`date`, `month`, `quarter`, `year`] },
+    { join_path: fact_transaction.dim_product_services, includes: [`category`], prefix: false },
+    { join_path: fact_transaction.dim_customer, includes: [`customer_id`, `customer_name`], prefix: false },
+    { join_path: fact_transaction.dim_customer.dim_customer_segment, includes: [`segment_name`], prefix: false },
+    { join_path: fact_transaction.dim_customer.dim_location, prefix: true,
+      includes: [`zip_code`, `city`, `state`, `latitude`, `longitude`, `geocode_level`] },
+    { join_path: fact_transaction.dim_client_location, prefix: true,
+      includes: [`location_name`, `latitude`, `longitude`] },
+  ],
+});

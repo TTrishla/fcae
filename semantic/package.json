@@ -1,0 +1,15 @@
+{
+  "name": "fcae-semantic",
+  "private": true,
+  "description": "FCAE semantic model (Cube) on top of the gold layer",
+  "scripts": {
+    "dev": "cubejs-server"
+  },
+  "dependencies": {
+    "@cubejs-backend/server": "1.8.26",
+    "@cubejs-backend/duckdb-driver": "1.8.26"
+  },
+  "allowScripts": {
+    "@cubejs-backend/native@1.8.26": true
+  }
+}

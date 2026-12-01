@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from pipelines.common.config import Settings, active_clients, load_settings, schema
+from pipelines.common.config import Settings, active_clients, gold_export_dir, load_settings, schema
 from pipelines.common.warehouse import RunLogEntry, connect, log_run, new_run_id, now, q, render_sql, run_sql_script
 from pipelines.silver.build import silver_table, sql_str
 
@@ -38,6 +38,16 @@ def check_reconciles(con: Any, client: dict[str, Any]) -> None:
                          f"fact {fact_rows} rows / {fact_sum}")
 
 
+def export_parquet(con: Any, settings: Settings, client: dict[str, Any]) -> None:
+    """Write every gold table and view to Parquet for the semantic model (Cube) and other tools."""
+    out = gold_export_dir(settings, client)
+    out.mkdir(parents=True, exist_ok=True)
+    gold = q(schema(client, "gold"))
+    for name in GOLD_TABLES + ATLAS_VIEWS:
+        target = str(out / f"{name}.parquet").replace("'", "''")
+        con.execute(f"COPY (SELECT * FROM {gold}.{q(name)}) TO '{target}' (FORMAT parquet)")
+
+
 def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tuple[RunLogEntry, dict[str, int]]:
     name = client["display_name"]
     gold = q(schema(client, "gold"))
@@ -61,6 +71,8 @@ def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tup
                                 counts["fact_transaction"])
             log_run(con, client, run_id, entry, started, now())
             con.execute("COMMIT")
+            in_tx = False
+            export_parquet(con, settings, client)
             return entry, counts
         except Exception as exc:  # noqa: BLE001
             if in_tx:

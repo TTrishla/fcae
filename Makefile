@@ -2,7 +2,7 @@
 # Bronze, silver and gold run for clients with status: active in config/clients/.
 PY ?= .venv/bin/python
 
-.PHONY: setup data reference bronze silver gold step1 foodhub test clean-data
+.PHONY: setup data reference bronze silver gold step1 foodhub semantic-setup semantic test clean-data
 
 setup:      ## install dependencies into .venv (Python 3.12 via uv, else python3)
 	@if command -v uv >/dev/null 2>&1; then \
@@ -23,8 +23,15 @@ bronze:     ## raw -> one combined bronze table per active client (skips files a
 silver:     ## bronze -> data quality checks -> one silver table
 	$(PY) -m pipelines.silver.build
 
-gold:       ## silver -> star schema
+gold:       ## silver -> star schema + Atlas views, exported to Parquet for the semantic model
 	$(PY) -m pipelines.gold.build
+
+semantic-setup: ## install Cube (Node.js) and create semantic/.env with a random secret
+	cd semantic && npm ci --no-audit --no-fund
+	@test -f semantic/.env || sed "s/^CUBEJS_API_SECRET=.*/CUBEJS_API_SECRET=$$(openssl rand -hex 32)/" semantic/.env.example > semantic/.env
+
+semantic:   ## run the semantic model (Cube) on the gold Parquet files: http://localhost:4000
+	cd semantic && npx cubejs-server
 
 step1: data bronze
 

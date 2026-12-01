@@ -69,5 +69,7 @@ Decisions for demo_foodhub (agreed):
 
 Database: `fcae_client1_foodhub` (one per client), schemas `bronze_fcae_foodhub`, `silver_fcae_foodhub`, `gold_fcae_foodhub`, `ops`.
 
-**Next:** choose a report platform (Power BI Desktop is Windows-only; no Fabric trial for now) that can later connect to the website. Then build the report on the gold tables and views. Wait for the user's choice.
+Semantic model: done. Cube in `semantic/` reads the gold Parquet exports; every measure carries its DAX in `meta.dax` for the later Power BI model. See `semantic/README.md`.
+
+**Next:** reports in Evidence (prototype first), reading from the semantic model. Power BI comes later, from the same model. Wait for the user before starting.
 Do not build ML, AI, the API or the website yet.

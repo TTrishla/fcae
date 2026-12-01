@@ -1,0 +1,143 @@
+"""Semantic model (Cube): its measures must return the same numbers as gold.
+
+Starts its own Cube server (production mode, random secret, its own port) on the
+Parquet files written by the test pipeline. Skipped if semantic/node_modules is missing
+(run `make semantic-setup`).
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from pipelines.common.config import gold_export_dir
+
+SEMANTIC = Path(__file__).resolve().parents[2] / "semantic"
+G = "gold_fcae_foodhub"
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def jwt(secret: str) -> str:
+    def b64(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    body = b64(json.dumps({"exp": int(time.time()) + 3600}).encode())
+    sig = hmac.new(secret.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest()
+    return f"{head}.{body}.{b64(sig)}"
+
+
+@pytest.fixture(scope="module")
+def cube(settings, foodhub, gold_run):
+    if not (SEMANTIC / "node_modules" / ".bin" / "cubejs-server").exists():
+        pytest.skip("Cube not installed: run make semantic-setup")
+    secret, port = secrets.token_hex(32), free_port()
+    env = {**os.environ, "CUBEJS_DB_TYPE": "duckdb", "CUBEJS_DEV_MODE": "false", "CUBEJS_API_SECRET": secret,
+           "CUBEJS_SCHEMA_PATH": "model", "PORT": str(port), "CUBEJS_LOG_LEVEL": "error",
+           "CUBEJS_CACHE_AND_QUEUE_DRIVER": "memory",
+           "FCAE_GOLD_DIR": str(gold_export_dir(settings, foodhub))}
+    env.pop("CUBEJS_PG_SQL_PORT", None)
+    proc = subprocess.Popen([str(SEMANTIC / "node_modules" / ".bin" / "cubejs-server")], cwd=SEMANTIC, env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    base, token = f"http://127.0.0.1:{port}", jwt(secret)
+    try:
+        for _ in range(60):
+            try:
+                urllib.request.urlopen(f"{base}/readyz", timeout=1)
+                break
+            except (urllib.error.URLError, ConnectionError):
+                time.sleep(0.5)
+        else:
+            pytest.fail("Cube did not start")
+
+        def load(query: dict) -> list[dict]:
+            url = f"{base}/cubejs-api/v1/load?query=" + urllib.parse.quote(json.dumps(query))
+            req = urllib.request.Request(url, headers={"Authorization": token})
+            for _ in range(60):
+                result = json.load(urllib.request.urlopen(req, timeout=30))
+                if result.get("error") == "Continue wait":
+                    time.sleep(0.5)
+                    continue
+                return [{k.split(".")[-1]: v for k, v in row.items()} for row in result["data"]]
+            pytest.fail("Cube query timed out")
+        yield load
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def arc_window(db) -> list[str]:
+    start, end = db(f"SELECT CAST(window_start AS DATE), window_end FROM {G}.vw_current_region_arc_cd LIMIT 1")[0]
+    return [str(start), str(end)]
+
+
+def test_total_revenue_matches_fact(cube, db) -> None:
+    rows = cube({"measures": ["sales.revenue", "sales.lines"]})
+    revenue, lines = db(f"SELECT sum(amount), count(*) FROM {G}.fact_transaction")[0]
+    assert float(rows[0]["revenue"]) == pytest.approx(float(revenue), abs=0.01)
+    assert int(rows[0]["lines"]) == lines
+
+
+def test_arc_cd_match_gold_view(cube, db) -> None:
+    rows = cube({"measures": ["sales.revenue", "sales.buyers", "sales.all_buyers", "sales.arc", "sales.cd_pct",
+                              "sales.arc_x_cd"],
+                 "dimensions": ["sales.category"],
+                 "timeDimensions": [{"dimension": "sales.date", "dateRange": arc_window(db)}]})
+    got = {r["category"]: r for r in rows}
+    expected = db(f"SELECT category, category_revenue, category_customers, total_customers, arc, cd, arc_x_cd "
+                  f"FROM {G}.vw_current_region_arc_cd")
+    assert set(got) == {e[0] for e in expected}
+    for category, revenue, buyers, total, arc, cd, arc_x_cd in expected:
+        r = got[category]
+        assert float(r["revenue"]) == pytest.approx(float(revenue), abs=0.01)
+        assert int(r["buyers"]) == buyers and int(r["all_buyers"]) == total
+        assert float(r["arc"]) == pytest.approx(arc, abs=0.01)
+        assert float(r["cd_pct"]) == pytest.approx(cd, abs=0.01)
+        assert float(r["arc_x_cd"]) == pytest.approx(arc_x_cd, abs=0.01)
+
+
+def test_all_buyers_ignores_category_filter(cube, db) -> None:
+    """Like REMOVEFILTERS: a category filter must not shrink the CD denominator."""
+    window = arc_window(db)
+    total = int(cube({"measures": ["sales.buyers"],
+                      "timeDimensions": [{"dimension": "sales.date", "dateRange": window}]})[0]["buyers"])
+    filtered = cube({"measures": ["sales.all_buyers"], "dimensions": ["sales.category"],
+                     "filters": [{"member": "sales.category", "operator": "equals", "values": ["Produce"]}],
+                     "timeDimensions": [{"dimension": "sales.date", "dateRange": window}]})
+    assert int(filtered[0]["all_buyers"]) == total
+
+
+def test_all_buyers_respects_segment(cube, db) -> None:
+    rows = cube({"measures": ["sales.all_buyers"], "dimensions": ["sales.segment_name", "sales.category"]})
+    per_segment = {r["segment_name"]: int(r["all_buyers"]) for r in rows}
+    expected = dict(db(f"""
+        SELECT s.segment_name, count(DISTINCT f.customer_key) FROM {G}.fact_transaction f
+        JOIN {G}.dim_customer c USING (customer_key) JOIN {G}.dim_customer_segment s USING (segment_key)
+        WHERE f.amount > 0 GROUP BY 1"""))
+    assert per_segment == expected
+
+
+def test_atlas_cubes_match_views(cube, db) -> None:
+    status = cube({"measures": ["customer_status.customers"], "dimensions": ["customer_status.customer_status"]})
+    expected = dict(db(f"SELECT customer_status, count(*) FROM {G}.vw_customer_new_vs_repeat GROUP BY 1"))
+    assert {r["customer_status"]: int(r["customers"]) for r in status} == expected
+    patterns = cube({"measures": ["purchase_frequency.customer_years"],
+                     "dimensions": ["purchase_frequency.purchase_pattern"]})
+    expected = dict(db(f"SELECT purchase_pattern, count(*) FROM {G}.vw_customer_purchase_frequency GROUP BY 1"))
+    assert {r["purchase_pattern"]: int(r["customer_years"]) for r in patterns} == expected

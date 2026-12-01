@@ -17,6 +17,7 @@ class Settings:
     raw_root: Path
     warehouse_dir: Path
     reference_dir: Path
+    exports_dir: Path
     clients_dir: Path
     sql_dir: Path
     reference: dict[str, Any]
@@ -31,6 +32,7 @@ def load_settings(
     config_path: Path = PIPELINE_CONFIG,
     raw_root: Path | None = None,
     warehouse_dir: Path | None = None,
+    exports_dir: Path | None = None,
 ) -> Settings:
     """Read pipeline.yaml. raw_root / warehouse_dir overrides are used by tests."""
     cfg = yaml.safe_load(config_path.read_text())
@@ -40,6 +42,7 @@ def load_settings(
         raw_root=raw_root or _resolve(REPO_ROOT, paths["raw_root"]),
         warehouse_dir=warehouse_dir or _resolve(REPO_ROOT, paths["warehouse_dir"]),
         reference_dir=_resolve(REPO_ROOT, paths["reference_dir"]),
+        exports_dir=exports_dir or _resolve(REPO_ROOT, paths["exports_dir"]),
         clients_dir=_resolve(REPO_ROOT, paths["clients_dir"]),
         sql_dir=_resolve(REPO_ROOT, paths["sql_dir"]),
         reference=cfg.get("reference", {}),
@@ -64,3 +67,8 @@ def client_database(settings: Settings, client: dict[str, Any]) -> Path:
 
 def schema(client: dict[str, Any], layer: str) -> str:
     return client["warehouse"]["schemas"][layer]
+
+
+def gold_export_dir(settings: Settings, client: dict[str, Any]) -> Path:
+    """Parquet copy of a client's gold layer: <exports_dir>/<database>/gold/<table>.parquet."""
+    return settings.exports_dir / client["warehouse"]["database"] / "gold"
