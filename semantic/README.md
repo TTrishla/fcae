@@ -1,7 +1,7 @@
 # Semantic model (Cube)
 
 The semantic model sits between the gold layer and every report. Tables, relationships and
-measures are defined once here. Report tools (Evidence now, Power BI later) ask for
+measures are defined once here. Report tools (Superset now, Power BI later) ask for
 "ARC by category for b2b in 2026", and Cube writes the SQL.
 
 ```
@@ -15,6 +15,22 @@ make semantic-setup   # once: npm install + semantic/.env with a random secret
 make gold             # writes data/exports/<database>/gold/*.parquet
 make semantic         # Cube at http://localhost:4000 (playground in dev mode)
 ```
+
+## Connect Superset (SQL API)
+
+Cube also speaks the Postgres wire protocol, so Superset sees it as a Postgres database.
+Settings live in `semantic/.env` (`CUBEJS_PG_SQL_PORT`, `CUBEJS_SQL_USER`, `CUBEJS_SQL_PASSWORD`).
+
+```
+make semantic        # Cube REST on :4000 and SQL API on :15432
+make superset-cube   # once: registers database "FCAE Cube" in Superset from semantic/.env
+make superset        # http://localhost:8088
+```
+
+Tables seen by Superset: `sales` (the main view) plus `customer_status`, `purchase_frequency`,
+`seasonality` and the cubes. Measures are wrapped in `MEASURE()`, e.g.
+`SELECT category, MEASURE(arc), MEASURE(cd_pct) FROM sales GROUP BY 1`. Superset's own SUM/AVG
+must not be put on top of ARC or CD %: Cube recalculates them for every slice.
 
 ## Model
 
@@ -54,3 +70,4 @@ Each measure carries its DAX in `meta.dax`, for the later move to a Power BI sem
 
 `tests/semantic/test_cube_model.py` starts its own Cube server and checks that the measures
 return the same numbers as the gold tables and views (ARC, CD %, totals, filter behaviour).
+`tests/semantic/test_cube_sql_api.py` does the same through the SQL API, with psycopg2 like Superset.

@@ -29,3 +29,9 @@ semantic/.cubestore/
 reporting/superset/.venv/
 reporting/superset/.env
 reporting/superset/superset_home/
+
+# Website
+website/node_modules/
+
+# Local run logs (make up)
+.run/

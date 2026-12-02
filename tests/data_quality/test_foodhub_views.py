@@ -78,3 +78,65 @@ def test_seasonality_totals_reconcile(gold_run, db) -> None:
                "WHERE category = 'All' AND segment_name = 'All'")[0][0]
     fact = db(f"SELECT sum(amount) FROM {G}.fact_transaction")[0][0]
     assert total == pytest.approx(float(fact), abs=0.5)
+
+
+def test_analysis_years_end_on_latest_date(gold_run, db) -> None:
+    """Analysis years are 365-day periods ending on the latest date; the last one is the Atlas 12-month window."""
+    years = db(f"SELECT analysis_year, min(date), max(date), count(*) FROM {G}.dim_date GROUP BY 1 ORDER BY 1")
+    assert [y[0] for y in years] == list(range(1, len(years) + 1))
+    for _, start, end, days in years[1:]:
+        assert days == 365 and (end - start).days == 364
+    window_start, window_end = db(f"SELECT CAST(window_start AS DATE), window_end "
+                                  f"FROM {G}.vw_current_region_arc_cd LIMIT 1")[0]
+    assert (years[-1][1], years[-1][2]) == (window_start, window_end)
+    labels = db(f"SELECT DISTINCT analysis_year, analysis_year_label FROM {G}.dim_date")
+    assert all(label == f"Year {n}" for n, label in labels)
+
+
+def test_month_in_year_starts_after_latest_month(gold_run, db) -> None:
+    last_month = db(f"SELECT month(max(date)) FROM {G}.dim_date")[0][0]
+    order = db(f"SELECT DISTINCT month_in_year, month FROM {G}.dim_date ORDER BY 1")
+    assert [m for _, m in order] == [(last_month + i - 1) % 12 + 1 for i in range(1, 13)]
+
+
+def test_year_revenue_reconciles_to_fact(gold_run, db) -> None:
+    by_year = dict(db(f"SELECT analysis_year, sum(revenue) FROM {G}.vw_customer_year_revenue GROUP BY 1"))
+    fact = dict(db(f"SELECT d.analysis_year, sum(f.amount) FROM {G}.fact_transaction f "
+                   f"JOIN {G}.dim_date d USING (date_key) GROUP BY 1"))
+    assert by_year == fact
+
+
+def test_new_customer_only_in_first_year(gold_run, db) -> None:
+    rows = db(f"""
+        WITH first AS (
+            SELECT f.customer_key, min(d.analysis_year) AS first_year
+            FROM {G}.fact_transaction f JOIN {G}.dim_date d USING (date_key)
+            WHERE f.amount > 0 GROUP BY 1)
+        SELECT v.customer_id, v.analysis_year, v.customer_type, fy.first_year
+        FROM {G}.vw_customer_year_revenue v
+        JOIN {G}.dim_customer c USING (customer_id) JOIN first fy USING (customer_key)""")
+    assert rows
+    for _, year, kind, first_year in rows:
+        assert kind == ("New" if year == first_year else "Repeat")
+    assert {k for _, y, k, _ in rows if y == 1} == {"New"}
+
+
+def test_purchase_frequency_one_row_per_customer_year(gold_run, db) -> None:
+    dupes = db(f"SELECT customer_id, analysis_year FROM {G}.vw_customer_purchase_frequency "
+               f"GROUP BY ALL HAVING count(*) > 1")
+    assert dupes == []
+    buyers = db(f"""SELECT count(DISTINCT f.customer_key || '-' || d.analysis_year)
+                    FROM {G}.fact_transaction f JOIN {G}.dim_date d USING (date_key) WHERE f.amount > 0""")[0][0]
+    assert db(f"SELECT count(*) FROM {G}.vw_customer_purchase_frequency")[0][0] == buyers
+
+
+def test_month_in_year_date_shares_one_axis(gold_run, db) -> None:
+    rows = db(f"SELECT DISTINCT month_in_year, month, month_in_year_date FROM {G}.dim_date ORDER BY 1")
+    dates = [r[2] for r in rows]
+    assert dates == sorted(dates) and len(set(dates)) == 12
+    assert all(d.month == m and d.day == 1 for _, m, d in rows)
+
+
+def test_last_12_months_flag_is_latest_year(gold_run, db) -> None:
+    latest = db(f"SELECT max(analysis_year) FROM {G}.dim_date")[0][0]
+    assert db(f"SELECT count(*) FROM {G}.dim_date WHERE is_last_12_months <> (analysis_year = {latest})")[0][0] == 0

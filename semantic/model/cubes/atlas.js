@@ -22,17 +22,46 @@ cube(`customer_status`, {
 cube(`purchase_frequency`, {
   sql_table: `gold.vw_customer_purchase_frequency`,
   title: `Purchase frequency`,
+  description: `One row per customer and analysis year.`,
   measures: {
     customer_years: { type: `count`, description: `Customer-year rows.` },
     avg_active_months: { type: `avg`, sql: `active_months` },
   },
   dimensions: {
-    row_id: { sql: `customer_id || '-' || CAST(year AS VARCHAR)`, type: `string`, primary_key: true },
+    row_id: { sql: `customer_id || '-' || CAST(analysis_year AS VARCHAR)`, type: `string`, primary_key: true },
     customer_id: { sql: `customer_id`, type: `string` },
     customer_name: { sql: `customer_name`, type: `string` },
     segment_name: { sql: `segment_name`, type: `string` },
-    year: { sql: `year`, type: `number` },
+    client_location: { sql: `client_location`, type: `string` },
+    analysis_year: { sql: `analysis_year`, type: `number` },
+    analysis_year_label: { sql: `analysis_year_label`, type: `string` },
     purchase_pattern: { sql: `purchase_pattern`, type: `string` },
+  },
+});
+
+cube(`customer_year`, {
+  sql_table: `gold.vw_customer_year_revenue`,
+  title: `New vs repeat by year`,
+  description: `New = first purchase in that analysis year; Repeat = bought in an earlier year.`,
+  measures: {
+    revenue: { type: `sum`, sql: `revenue`, format: `currency`, meta: { dax: `SUM ( customer_year[revenue] )` } },
+    customers: {
+      type: `count_distinct`, sql: `customer_id`,
+      meta: { dax: `DISTINCTCOUNT ( customer_year[customer_id] )` },
+    },
+  },
+  dimensions: {
+    row_id: {
+      sql: `customer_id || '-' || CAST(analysis_year AS VARCHAR) || '-' || client_location`,
+      type: `string`, primary_key: true,
+    },
+    customer_id: { sql: `customer_id`, type: `string` },
+    customer_name: { sql: `customer_name`, type: `string` },
+    segment_name: { sql: `segment_name`, type: `string` },
+    client_location: { sql: `client_location`, type: `string` },
+    analysis_year: { sql: `analysis_year`, type: `number` },
+    analysis_year_label: { sql: `analysis_year_label`, type: `string` },
+    customer_type: { sql: `customer_type`, type: `string` },
   },
 });
 

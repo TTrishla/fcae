@@ -15,7 +15,7 @@ from pipelines.silver.build import silver_table, sql_str
 
 PIPELINE = "gold_build"
 ATLAS_VIEWS = ["vw_current_region_arc_cd", "vw_customer_new_vs_repeat", "vw_customer_purchase_frequency",
-               "vw_seasonality"]
+               "vw_customer_year_revenue", "vw_seasonality"]
 GOLD_TABLES = ["dim_date", "dim_customer_segment", "dim_location", "dim_client_location", "dim_customer",
                "dim_product_services", "fact_transaction"]
 
