@@ -8,6 +8,21 @@ cube(`dim_date`, {
     quarter: { sql: `quarter`, type: `number` },
     year: { sql: `year`, type: `number` },
     day_of_week: { sql: `day_of_week`, type: `string` },
+    analysis_year: {
+      sql: `analysis_year`, type: `number`,
+      description: `12-month period ending on the latest date; the highest number is the latest year.`,
+    },
+    analysis_year_label: { sql: `analysis_year_label`, type: `string`, description: `Year 1, Year 2, ...` },
+    is_last_12_months: { sql: `is_last_12_months`, type: `boolean`, description: `The latest analysis year.` },
+    month_in_year: {
+      sql: `month_in_year`, type: `number`,
+      description: `Order of the calendar month within an analysis year (1 = month after the latest month).`,
+    },
+    month_name: { sql: `month_name`, type: `string` },
+    month_in_year_date: {
+      sql: `month_in_year_date`, type: `time`,
+      description: `The month in a fixed reference year: one shared month axis for every analysis year.`,
+    },
   },
 });
 

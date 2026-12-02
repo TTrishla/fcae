@@ -29,6 +29,7 @@ Create a folder only in the step that first needs it. No empty placeholder folde
 - `pipelines/` pipeline code (bronze now; silver and gold later)
 - `docs/build/` step specs, `docs/data/` data dictionary; `docs/private/` is git-ignored
 - `tests/` pytest tests
+- `reporting/superset/` Superset config and dashboard code; `website/` the local website; `scripts/` start/stop (`make up`, `make down`)
 - `Makefile`, `requirements.txt`, `pyproject.toml`, `.env.example`
 - Later steps add their own folders (e.g. `sql/gold/`, `ml/`, `ai/`, `api/`, `website/`, `fabric/` for Fabric Git integration)
 
@@ -63,6 +64,8 @@ Create a folder only in the step that first needs it. No empty placeholder folde
 
 Decisions for demo_foodhub (agreed):
 
+- Years in reports are analysis years: 12-month periods ending on the latest transaction date (`dim_date.analysis_year`, Year 3 = last 12 months). New revenue in a year = customers whose first purchase is in that year; repeat = bought in an earlier year (`vw_customer_year_revenue`).
+
 - Silver is one table with: `client_name`, `client_location`, `client_address`, `client_latitude`, `client_longitude`, `customer_id`, `customer_name`, `customer_segment` (b2b / b2c for now), `address_1`, `address_2`, `zipcode`, `city`, `state`, `analytic_address` (full address), `latitude`, `longitude`, `geocode_level` (street or zip), `invoice_number`, `line_id`, `invoice_date`, `product_service_category`, `product_service_sub_category`, `revenue` (net; discounts and refunds negative), `quantity`.
 - Synthetic street names won't geocode, so points are zip centers; `geocode_level` shows it.
 - Gold works on product category only. Never use sub-category in gold until the user confirms.
@@ -76,8 +79,8 @@ Decision (AI layer, later): the MCP server calls Cube for measures (revenue, ARC
 **Approach:** `demo_foodhub` is the ideal client and the blueprint (wireframe) every other client follows. Finish it end to end first; `demo_spa` is un-parked later, not now.
 
 **Plan, in order:**
-1. Reports in **Apache Superset** (free, open source; installed in `reporting/superset/`, `make superset` → http://localhost:8088) for the 4 Customer Atlas analyses: product value (ARC/CD), new vs repeat, buying pattern, seasonality. Superset connects to the Cube semantic model (Cube's SQL API). Superset is installed; **the user will describe how the dashboards should be built: wait for that before building any.** Evidence was dropped (its open-source version is no longer developed). No reports built from scratch: use free tools connected to Cube. **← current**
-2. Host the reports on a website.
+1. Reports in **Apache Superset** (`reporting/superset/`), connected to Cube's SQL API. **Done:** dashboard "Data Foundation Summary" (banners: total/repeat/new revenue by year; revenue month by month, Year 1 to 3; products last 12 months: revenue and CD %; buying pattern by year; filters: segment, client location). Built from code: `reporting/superset/build_dashboard.py` (`make superset-dashboard`). Wireframe: https://claude.ai/artifact/PXBugVUdsJE8SxXYkGFEYm. Colours: data in shades of blue, headers deep red.
+2. Host the reports on a website. **Local version done:** `website/` (`make up` → http://localhost:3000, `make down` to stop) embeds the dashboard with Superset guest tokens. Going public is later. **← current**
 3. Plan how ML and AI plug in (BRD AI plan), then build.
 
 The full data quality report and scorecard are not needed for the blueprint yet.

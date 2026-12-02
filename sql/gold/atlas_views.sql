@@ -74,24 +74,33 @@ CROSS JOIN bounds b
 WHERE p.purchase_dates > 0
 ORDER BY c.customer_id;
 
--- How purchases spread across each year, per customer.
+-- How purchases spread across each analysis year (12 months ending on the latest date), per customer.
 -- One-time: 1 date; Burst: 2+ dates in one month; Occasional: 2 months; Frequent: {frequent_months}+ months.
+-- client_location = where the customer spent most that year (one row per customer and year).
 CREATE OR REPLACE VIEW {gold}.vw_customer_purchase_frequency AS
-WITH dates AS (
-    SELECT DISTINCT f.customer_key, d.year, d.date, d.month
+WITH lines AS (
+    SELECT f.customer_key, f.client_location_key, f.amount, d.date, d.analysis_year, d.analysis_year_label,
+           date_trunc('month', d.date) AS month_start
     FROM {gold}.fact_transaction f JOIN {gold}.dim_date d USING (date_key)
     WHERE f.amount > 0
 ),
 per_year AS (
-    SELECT customer_key, year,
-           count(*)                AS purchase_dates,
-           count(DISTINCT month)   AS active_months,
-           min(date)               AS first_purchase,
-           max(date)               AS last_purchase
-    FROM dates GROUP BY customer_key, year
+    SELECT customer_key, analysis_year, max(analysis_year_label) AS analysis_year_label,
+           count(DISTINCT date)        AS purchase_dates,
+           count(DISTINCT month_start) AS active_months,
+           min(date)                   AS first_purchase,
+           max(date)                   AS last_purchase
+    FROM lines GROUP BY customer_key, analysis_year
+),
+main_location AS (
+    SELECT customer_key, analysis_year, arg_max(client_location_key, revenue) AS client_location_key
+    FROM (SELECT customer_key, analysis_year, client_location_key, sum(amount) AS revenue
+          FROM lines GROUP BY ALL) AS t
+    GROUP BY customer_key, analysis_year
 )
 SELECT
-    c.client_name, c.customer_id, c.customer_name, s.segment_name, y.year,
+    c.client_name, c.customer_id, c.customer_name, s.segment_name, cl.location_name AS client_location,
+    y.analysis_year, y.analysis_year_label,
     y.purchase_dates, y.active_months,
     CASE WHEN y.purchase_dates > 1
          THEN round((y.last_purchase - y.first_purchase) / (y.purchase_dates - 1), 1) END AS avg_days_between,
@@ -101,9 +110,38 @@ SELECT
          WHEN y.active_months >= {frequent_months} THEN 'Frequent'
          ELSE 'Occasional' END AS purchase_pattern
 FROM per_year y
+JOIN main_location m USING (customer_key, analysis_year)
+JOIN {gold}.dim_client_location cl USING (client_location_key)
 JOIN {gold}.dim_customer c USING (customer_key)
 JOIN {gold}.dim_customer_segment s USING (segment_key)
-ORDER BY c.customer_id, y.year;
+ORDER BY c.customer_id, y.analysis_year;
+
+-- New vs repeat revenue per analysis year.
+-- New = the customer's first purchase (positive line) falls in that year; Repeat = they bought in an
+-- earlier year. One row per customer, year and client location; revenue is net (refunds negative).
+CREATE OR REPLACE VIEW {gold}.vw_customer_year_revenue AS
+WITH lines AS (
+    SELECT f.customer_key, f.client_location_key, f.amount, d.analysis_year, d.analysis_year_label
+    FROM {gold}.fact_transaction f JOIN {gold}.dim_date d USING (date_key)
+),
+first_year AS (
+    SELECT customer_key, min(analysis_year) FILTER (WHERE amount > 0) AS first_year
+    FROM lines GROUP BY customer_key
+)
+SELECT
+    c.client_name, c.customer_id, c.customer_name, s.segment_name, cl.location_name AS client_location,
+    l.analysis_year, max(l.analysis_year_label) AS analysis_year_label,
+    CASE WHEN l.analysis_year <= COALESCE(fy.first_year, l.analysis_year) THEN 'New' ELSE 'Repeat' END
+        AS customer_type,
+    sum(l.amount) AS revenue
+FROM lines l
+JOIN first_year fy USING (customer_key)
+JOIN {gold}.dim_client_location cl USING (client_location_key)
+JOIN {gold}.dim_customer c USING (customer_key)
+JOIN {gold}.dim_customer_segment s USING (segment_key)
+GROUP BY c.client_name, c.customer_id, c.customer_name, s.segment_name, cl.location_name, l.analysis_year,
+         fy.first_year
+ORDER BY c.customer_id, l.analysis_year;
 
 -- Revenue and customers by calendar month, averaged across the years of data,
 -- with a seasonal index (month average / average month). Split by category and segment;

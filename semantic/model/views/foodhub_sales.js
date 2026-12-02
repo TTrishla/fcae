@@ -5,7 +5,9 @@ view(`sales`, {
   cubes: [
     { join_path: fact_transaction, includes: [`revenue`, `quantity`, `lines`, `invoices`, `buyers`, `arc`,
       `all_buyers`, `cd_pct`, `arc_x_cd`, `invoice_id`] },
-    { join_path: fact_transaction.dim_date, prefix: false, includes: [`date`, `month`, `quarter`, `year`] },
+    { join_path: fact_transaction.dim_date, prefix: false,
+      includes: [`date`, `month`, `quarter`, `year`, `analysis_year`, `analysis_year_label`, `is_last_12_months`, `month_in_year`,
+        `month_name`, `month_in_year_date`] },
     { join_path: fact_transaction.dim_product_services, includes: [`category`], prefix: false },
     { join_path: fact_transaction.dim_customer, includes: [`customer_id`, `customer_name`], prefix: false },
     { join_path: fact_transaction.dim_customer.dim_customer_segment, includes: [`segment_name`], prefix: false },
@@ -13,5 +15,8 @@ view(`sales`, {
       includes: [`zip_code`, `city`, `state`, `latitude`, `longitude`, `geocode_level`] },
     { join_path: fact_transaction.dim_client_location, prefix: true,
       includes: [`location_name`, `latitude`, `longitude`] },
+    // Same name as in the Atlas cubes, so one dashboard filter covers every chart.
+    { join_path: fact_transaction.dim_client_location, prefix: false,
+      includes: [{ name: `location_name`, alias: `client_location` }] },
   ],
 });

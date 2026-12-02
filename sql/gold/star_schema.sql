@@ -2,19 +2,40 @@
 -- Products are analysed at category level only (no sub-category in gold until confirmed).
 -- Placeholders: {silver_table}, {gold}, {client_name}, {region}, {client_locations_values}
 
+-- analysis_year: 12-month periods (365 days) ending on the latest transaction date.
+-- The latest one is the highest number (Year 3 with 3 years of data) and matches the
+-- "last 12 months" window of the Atlas views. month_in_year orders calendar months
+-- starting with the month after the latest date's month (Dec..Nov when data ends in November);
+-- month_in_year_date puts that month in a fixed reference year (for a shared chart axis).
 CREATE OR REPLACE TABLE {gold}.dim_date AS
-SELECT
-    '{client_name}'                                   AS client_name,
-    CAST(strftime(d, '%Y%m%d') AS INTEGER)            AS date_key,
-    CAST(d AS DATE)                                   AS date,
-    month(d)                                          AS month,
-    quarter(d)                                        AS quarter,
-    year(d)                                           AS year,
-    dayname(d)                                        AS day_of_week
-FROM generate_series(
+WITH bounds AS (
+    SELECT CAST(min(invoice_date) AS DATE) AS first_date, CAST(max(invoice_date) AS DATE) AS as_of
+    FROM {silver_table}
+),
+days AS (
+    SELECT CAST(d AS DATE) AS d
+    FROM generate_series(
         (SELECT min(invoice_date) FROM {silver_table})::TIMESTAMP,
         (SELECT max(invoice_date) FROM {silver_table})::TIMESTAMP,
         INTERVAL 1 DAY) AS t(d)
+)
+SELECT
+    '{client_name}'                                   AS client_name,
+    CAST(strftime(d, '%Y%m%d') AS INTEGER)            AS date_key,
+    d                                                 AS date,
+    month(d)                                          AS month,
+    quarter(d)                                        AS quarter,
+    year(d)                                           AS year,
+    dayname(d)                                        AS day_of_week,
+    CAST((b.as_of - b.first_date) // 365 - (b.as_of - d) // 365 + 1 AS INTEGER) AS analysis_year,
+    'Year ' || CAST((b.as_of - b.first_date) // 365 - (b.as_of - d) // 365 + 1 AS VARCHAR) AS analysis_year_label,
+    (b.as_of - d) < 365                               AS is_last_12_months,
+    CAST((month(d) - month(b.as_of) + 11) % 12 + 1 AS INTEGER) AS month_in_year,
+    strftime(d, '%b')                                 AS month_name,
+    -- The same month in one fixed reference year, so every analysis year shares a Dec..Nov axis in charts.
+    CAST(make_date(2000, month(b.as_of) % 12 + 1, 1)
+         + to_months(CAST((month(d) - month(b.as_of) + 11) % 12 AS INTEGER)) AS DATE) AS month_in_year_date
+FROM days CROSS JOIN bounds b
 ORDER BY date_key;
 
 CREATE OR REPLACE TABLE {gold}.dim_customer_segment AS
