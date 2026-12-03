@@ -16,6 +16,7 @@ from pipelines.silver.build import silver_table, sql_str
 PIPELINE = "gold_build"
 ATLAS_VIEWS = ["vw_current_region_arc_cd", "vw_customer_new_vs_repeat", "vw_customer_purchase_frequency",
                "vw_customer_year_revenue", "vw_seasonality"]
+GEOGRAPHY_VIEWS = ["vw_customer_distance", "vw_distance_bands", "vw_customer_distance_band", "vw_customer_geography"]
 GOLD_TABLES = ["dim_date", "dim_customer_segment", "dim_location", "dim_client_location", "dim_customer",
                "dim_product_services", "fact_transaction"]
 
@@ -27,6 +28,16 @@ def client_locations_values(client: dict[str, Any]) -> str:
             f"{loc['street_address']}, {loc['city']}, {loc['state']} {loc['zip_code']}",
             str(loc["zip_code"]), loc["city"], loc["state"])) + ")"
         for loc in client["client_locations"])
+
+
+def distance_band_params(client: dict[str, Any]) -> dict[str, str]:
+    """Candidate band edges (miles) and the coverage target from the client config, as SQL literals."""
+    bands = client["atlas"]["distance_bands"]
+    edges = sorted({float(e) for e in bands["edges_miles"]})
+    target = float(bands["coverage_target"])
+    if not edges or any(e <= 0 for e in edges) or not 0 < target <= 1:
+        raise ValueError("atlas.distance_bands: edges_miles must be positive, coverage_target in (0, 1]")
+    return {"band_edges": ", ".join(f"({e:g})" for e in edges), "coverage_target": f"{target:g}"}
 
 
 def check_reconciles(con: Any, client: dict[str, Any]) -> None:
@@ -43,7 +54,7 @@ def export_parquet(con: Any, settings: Settings, client: dict[str, Any]) -> None
     out = gold_export_dir(settings, client)
     out.mkdir(parents=True, exist_ok=True)
     gold = q(schema(client, "gold"))
-    for name in GOLD_TABLES + ATLAS_VIEWS:
+    for name in GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS:
         target = str(out / f"{name}.parquet").replace("'", "''")
         con.execute(f"COPY (SELECT * FROM {gold}.{q(name)}) TO '{target}' (FORMAT parquet)")
 
@@ -65,8 +76,10 @@ def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tup
             check_reconciles(con, client)
             run_sql_script(con, render_sql(settings, "gold/atlas_views.sql", gold=gold,
                                            frequent_months=str(int(client["atlas"]["frequent_months"]))))
+            run_sql_script(con, render_sql(settings, "gold/geography_views.sql", gold=gold,
+                                           **distance_band_params(client)))
             counts = {t: con.execute(f"SELECT count(*) FROM {gold}.{q(t)}").fetchone()[0]
-                      for t in GOLD_TABLES + ATLAS_VIEWS}
+                      for t in GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS}
             entry = RunLogEntry(PIPELINE, name, "silver", client["silver"]["table"], "success", rows_in,
                                 counts["fact_transaction"])
             log_run(con, client, run_id, entry, started, now())

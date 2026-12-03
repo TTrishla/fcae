@@ -2,7 +2,7 @@
 # Bronze, silver and gold run for clients with status: active in config/clients/.
 PY ?= .venv/bin/python
 
-.PHONY: setup data reference bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-embed superset website-setup website up down test clean-data
+.PHONY: setup data reference bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-embed superset website-setup website up down test clean-data
 
 SUPERSET_DIR := reporting/superset
 SUPERSET_ENV := set -a && . ./.env && set +a && export SUPERSET_CONFIG_PATH=$$PWD/superset_config.py FLASK_APP=superset
@@ -52,6 +52,9 @@ superset-cube: ## register the Cube SQL API (semantic/.env) as the "FCAE Cube" d
 
 superset-dashboard: ## build the "Data Foundation Summary" dashboard in Superset from code (Superset + Cube running)
 	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python build_dashboard.py
+
+superset-atlas: ## build the "Customer Atlas: where customers are" dashboard (maps, top 10, distance bands)
+	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python build_atlas_geography.py
 
 superset-embed: ## once: create the read-only "FCAE Embedded" role that website guest tokens use
 	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python setup_embed.py

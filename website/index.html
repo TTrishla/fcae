@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Data Foundation Summary · FCAE</title>
+<title>{{TITLE}} · FCAE</title>
 <style>
   :root { --red: #991B1B; --blue: #1D4ED8; --ink: #16181D; --muted: #5B6270; --line: #E3E6EB; --bg: #F5F6F8; }
   * { box-sizing: border-box; }
@@ -18,7 +18,7 @@
   h1 { margin: 0; font-size: 28px; }
   .sub { margin: 6px 0 18px; color: var(--muted); font-size: 14px; }
   #dashboard { background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; min-height: 400px; }
-  #dashboard iframe { display: block; width: 100%; height: calc(100vh - 170px); min-height: 1400px; border: 0; }
+  #dashboard iframe { display: block; width: 100%; height: calc(100vh - 170px); min-height: {{HEIGHT}}px; border: 0; }
   .status { padding: 48px 24px; color: var(--muted); font-size: 14px; }
   .status strong { color: var(--red); }
 </style>
@@ -28,18 +28,18 @@
   <div class="bar">
     <a class="brand" href="/">FCAE</a>
     <nav aria-label="Reports">
-      <a href="/" aria-current="page">Data Foundation Summary</a>
+      {{NAV}}
     </nav>
   </div>
 </header>
 <main>
-  <h1>Data Foundation Summary</h1>
-  <p class="sub">Regional food hub (demo) · how the business is doing, what sells, and how customers buy</p>
+  <h1>{{TITLE}}</h1>
+  <p class="sub">{{SUBTITLE}}</p>
   <div id="dashboard"><p class="status" id="status">Loading the dashboard…</p></div>
 </main>
 <script src="/embedded-sdk.js"></script>
 <script>
-  const SLUG = "data-foundation-summary";
+  const SLUG = {{SLUG}};
   async function guestToken() {
     const resp = await fetch(`/api/guest-token?dashboard=${SLUG}`);
     const body = await resp.json();

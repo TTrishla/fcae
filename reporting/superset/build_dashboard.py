@@ -75,12 +75,12 @@ class Superset:
         return self.get(f"/api/v1/{resource}/", q=q)["result"]
 
 
-def dataset_ids(api: Superset) -> dict[str, int]:
+def dataset_ids(api: Superset, tables: list[str] = DATASETS) -> dict[str, int]:
     db = api.find("database", "database_name", DATABASE)
     if not db:
         raise SystemExit(f'Superset has no database "{DATABASE}": run make superset-cube')
     db_id, ids = db[0]["id"], {}
-    for table in DATASETS:
+    for table in tables:
         found = [d for d in api.find("dataset", "table_name", table) if d["database"]["id"] == db_id]
         ids[table] = found[0]["id"] if found else api.post(
             "/api/v1/dataset/", {"database": db_id, "schema": "public", "table_name": table})["id"]
@@ -180,11 +180,15 @@ def layout(charts: dict[str, int], titles: dict[str, str]) -> dict[str, Any]:
     rows.append([chart("products_revenue", 6, 50), chart("products_popularity", 6, 50)])
     rows.append([markdown(heading("Buying pattern, year by year", "Darker blue = more customers"), 12, 9)])
     rows.append([chart("pattern", 12, 45)])
+    return grid_positions(rows, TITLE)
 
+
+def grid_positions(rows: list[list[dict[str, Any]]], title: str) -> dict[str, Any]:
+    """Dashboard position JSON from rows of grid items (CHART or MARKDOWN), top to bottom."""
     pos: dict[str, Any] = {"DASHBOARD_VERSION_KEY": "v2",
                            "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
                            "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": [], "parents": ["ROOT_ID"]},
-                           "HEADER_ID": {"type": "HEADER", "id": "HEADER_ID", "meta": {"text": TITLE}}}
+                           "HEADER_ID": {"type": "HEADER", "id": "HEADER_ID", "meta": {"text": title}}}
     for r, row in enumerate(rows, 1):
         row_id = f"ROW-{r}"
         pos["GRID_ID"]["children"].append(row_id)

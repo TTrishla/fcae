@@ -34,31 +34,25 @@ Still failing? Look at the logs: `.run/cube.log`, `.run/superset.log`, `.run/web
 make setup semantic-setup superset-setup website-setup   # install everything
 make foodhub                                             # data: raw -> bronze -> silver -> gold
 make up                                                  # start (the page shows an error until the next line)
-make superset-cube superset-embed superset-dashboard     # connect Superset to Cube, embed role, build the dashboard
+make superset-cube superset-embed superset-dashboard superset-atlas  # connect Superset to Cube, embed role, build dashboards
 ```
+
+## Pages
+
+| Address | Dashboard (slug) | Built by |
+| --- | --- | --- |
+| http://localhost:3000 | Data Foundation Summary (`data-foundation-summary`) | `make superset-dashboard` |
+| http://localhost:3000/customer-atlas | Customer Atlas: where customers are (`customer-atlas-geography`) | `make superset-atlas` |
 
 ## Add a new page
 
-Each page shows one Superset dashboard. To add one (for example "Customer Atlas"):
+Every page uses the one template, `website/index.html` (header, menu, embedded dashboard).
 
-1. **Build the dashboard in Superset.** Add it to `reporting/superset/build_dashboard.py` (preferred, so it can
-   be rebuilt) or build it by hand at http://localhost:8088. Give it a short URL name (slug), e.g.
-   `customer-atlas`.
-2. **Allow embedding.** In Superset: open the dashboard → `...` menu → *Embed dashboard* → allowed domains
-   `http://localhost:3000` → *Enable embedding*. (`build_dashboard.py` does this for the dashboards it builds.)
-3. **Let the website hand out tokens for it.** In `website/server.py`, add the slug to `DASHBOARDS`.
-4. **Create the page.** Copy `website/index.html` to e.g. `website/customer-atlas.html`. In the copy, change
-   the `<title>`, the `<h1>`, the description line and `const SLUG = "customer-atlas"`.
-5. **Give it an address.** In `website/server.py`, add a line to `STATIC`:
-   `"/customer-atlas": (ROOT / "customer-atlas.html", "text/html; charset=utf-8"),`
-6. **Add it to the menu** in every page: `<a href="/customer-atlas">Customer Atlas</a>` inside `<nav>`.
-   The current page's link carries `aria-current="page"`.
-7. `make down` then `make up`, and open http://localhost:3000/customer-atlas.
-
-Pages without a dashboard (home, about, contact) work the same way: steps 4 to 7, without the script part.
-
-When the site has more than a few pages, we move the shared header and menu into one template so a
-new page is a single file.
+1. **Build the dashboard in Superset from code** (a script in `reporting/superset/`, like
+   `build_atlas_geography.py`, so it can be rebuilt). The script also allows embedding on `localhost:3000`.
+2. **Add the page** to `PAGES` in `website/server.py`: its address, dashboard slug, menu label, title,
+   description line and frame height. The menu, the guest-token allow-list and the page itself follow from it.
+3. `make down` then `make up`, and open the new address.
 
 ## How it fits together
 
@@ -67,8 +61,8 @@ browser (localhost:3000) --asks for a guest token--> website/server.py --logs in
 browser <--dashboard in a frame-- Superset (localhost:8088) --MEASURE(...)--> Cube --> gold Parquet
 ```
 
-- `server.py` serves only the files listed in `STATIC`, plus `/api/guest-token`.
-- Guest tokens last 5 minutes (the page renews them), open only the dashboards in `DASHBOARDS`,
+- `server.py` serves only the pages in `PAGES`, the files listed in `STATIC`, and `/api/guest-token`.
+- Guest tokens last 5 minutes (the page renews them), open only the dashboards of the pages in `PAGES`,
   and use the read-only Superset role "FCAE Embedded".
 - Superset lets only `localhost:3000` show its dashboards in a frame (`WEBSITE_ORIGINS` in
   `reporting/superset/superset_config.py`).

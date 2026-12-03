@@ -1,0 +1,123 @@
+// Customer Atlas, where customers are. Distances and bands are calculated in gold SQL
+// (sql/gold/geography_views.sql); the semantic model only counts, sums and divides them.
+// meta.dax holds the Power BI equivalent of each measure.
+
+cube(`customer_geography`, {
+  sql_table: `gold.vw_customer_geography`,
+  title: `Customers by geography`,
+  description: `One row per customer, analysis year, client location and geography level (Zip code, City, State). ` +
+    `Always filter geography_level to one value.`,
+  measures: {
+    customers: {
+      type: `count_distinct`, sql: `customer_id`,
+      description: `Customers who bought in the current filter.`,
+      meta: { dax: `DISTINCTCOUNT ( customer_geography[customer_id] )` },
+    },
+    b2b_customers: {
+      type: `count_distinct`, sql: `customer_id`, filters: [{ sql: `${CUBE}.segment_name = 'b2b'` }],
+      title: `B2B customers`,
+      meta: { dax: `CALCULATE ( DISTINCTCOUNT ( customer_geography[customer_id] ), customer_geography[segment_name] = "b2b" )` },
+    },
+    b2c_customers: {
+      type: `count_distinct`, sql: `customer_id`, filters: [{ sql: `${CUBE}.segment_name = 'b2c'` }],
+      title: `B2C customers`,
+      meta: { dax: `CALCULATE ( DISTINCTCOUNT ( customer_geography[customer_id] ), customer_geography[segment_name] = "b2c" )` },
+    },
+    revenue: {
+      type: `sum`, sql: `revenue`, format: `currency`,
+      meta: { dax: `SUM ( customer_geography[revenue] )` },
+    },
+  },
+  dimensions: {
+    row_id: {
+      sql: `customer_id || '|' || CAST(analysis_year AS VARCHAR) || '|' || client_location || '|' || geography_level`,
+      type: `string`, primary_key: true,
+    },
+    customer_id: { sql: `customer_id`, type: `string` },
+    customer_name: { sql: `customer_name`, type: `string` },
+    segment_name: { sql: `segment_name`, type: `string` },
+    client_location: { sql: `client_location`, type: `string` },
+    analysis_year: { sql: `analysis_year`, type: `number` },
+    analysis_year_label: { sql: `analysis_year_label`, type: `string` },
+    geography_level: { sql: `geography_level`, type: `string` },
+    geography_level_order: { sql: `geography_level_order`, type: `number` },
+    geography_name: { sql: `geography_name`, type: `string` },
+    zip_code: { sql: `zip_code`, type: `string` },
+    city: { sql: `city`, type: `string` },
+    state: { sql: `state`, type: `string` },
+    latitude: { sql: `latitude`, type: `number` },
+    longitude: { sql: `longitude`, type: `number` },
+    geocode_level: { sql: `geocode_level`, type: `string` },
+  },
+});
+
+cube(`distance_band`, {
+  sql_table: `gold.vw_customer_distance_band`,
+  title: `Customers by distance band`,
+  description: `One row per customer, analysis year, client location and every band the customer is inside ` +
+    `(distance <= the band's outer edge). in_band marks the one band the customer falls in.`,
+  measures: {
+    customers_in_band: {
+      type: `count_distinct`, sql: `customer_id`, filters: [{ sql: `${CUBE}.in_band` }],
+      title: `Customers in band`,
+      meta: { dax: `CALCULATE ( DISTINCTCOUNT ( distance_band[customer_id] ), distance_band[in_band] = TRUE () )` },
+    },
+    customers_inside: {
+      type: `count_distinct`, sql: `customer_id`,
+      title: `Customers within`,
+      description: `Customers at or inside the band's outer edge (running total across bands).`,
+      meta: { dax: `DISTINCTCOUNT ( distance_band[customer_id] )` },
+    },
+    all_customers: {
+      multi_stage: true, type: `sum`, sql: `${customers_inside}`,
+      // Like REMOVEFILTERS on the band columns: every customer, whatever band is shown.
+      grain: { exclude: [band_order, band_label, min_miles, max_miles, band_area_sq_mi, ring_polygon] },
+      filter: { exclude: [band_order, band_label, min_miles, max_miles, band_area_sq_mi, ring_polygon] },
+      meta: { dax: `CALCULATE ( [Customers within], REMOVEFILTERS ( distance_band[band_order], distance_band[band_label] ) )` },
+    },
+    band_share_pct: {
+      multi_stage: true, type: `number`, sql: `100.0 * ${customers_in_band} / NULLIF(${all_customers}, 0)`,
+      title: `Share of customers %`,
+      meta: { dax: `DIVIDE ( [Customers in band], [All customers] ) * 100` },
+    },
+    coverage_pct: {
+      multi_stage: true, type: `number`, sql: `100.0 * ${customers_inside} / NULLIF(${all_customers}, 0)`,
+      title: `Coverage %`,
+      description: `Share of customers within the band's outer edge.`,
+      meta: { dax: `DIVIDE ( [Customers within], [All customers] ) * 100` },
+    },
+    band_area: {
+      type: `max`, sql: `band_area_sq_mi`, title: `Band area (sq mi)`,
+      meta: { dax: `MAX ( distance_band[band_area_sq_mi] )` },
+    },
+    outer_miles: {
+      type: `max`, sql: `max_miles`, title: `Outer edge (miles)`,
+      meta: { dax: `MAX ( distance_band[max_miles] )` },
+    },
+    density: {
+      type: `number`, sql: `${customers_in_band} / NULLIF(${band_area}, 0)`,
+      title: `Customers per sq mile`,
+      meta: { dax: `DIVIDE ( [Customers in band], [Band area (sq mi)] )` },
+    },
+  },
+  dimensions: {
+    row_id: {
+      sql: `customer_id || '|' || CAST(analysis_year AS VARCHAR) || '|' || client_location || '|' || CAST(band_order AS VARCHAR)`,
+      type: `string`, primary_key: true,
+    },
+    customer_id: { sql: `customer_id`, type: `string` },
+    segment_name: { sql: `segment_name`, type: `string` },
+    client_location: { sql: `client_location`, type: `string` },
+    analysis_year: { sql: `analysis_year`, type: `number` },
+    analysis_year_label: { sql: `analysis_year_label`, type: `string` },
+    band_order: { sql: `band_order`, type: `number` },
+    band_label: { sql: `band_label`, type: `string` },
+    min_miles: { sql: `min_miles`, type: `number` },
+    max_miles: { sql: `max_miles`, type: `number` },
+    band_area_sq_mi: { sql: `band_area_sq_mi`, type: `number` },
+    client_latitude: { sql: `client_latitude`, type: `number` },
+    client_longitude: { sql: `client_longitude`, type: `number` },
+    ring_polygon: { sql: `ring_polygon`, type: `string` },
+    in_band: { sql: `in_band`, type: `boolean` },
+  },
+});
