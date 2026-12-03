@@ -141,3 +141,53 @@ def test_atlas_cubes_match_views(cube, db) -> None:
                      "dimensions": ["purchase_frequency.purchase_pattern"]})
     expected = dict(db(f"SELECT purchase_pattern, count(*) FROM {G}.vw_customer_purchase_frequency GROUP BY 1"))
     assert {r["purchase_pattern"]: int(r["customer_years"]) for r in patterns} == expected
+
+
+def test_geography_cube_matches_view(cube, db) -> None:
+    rows = cube({"measures": ["customer_geography.customers", "customer_geography.b2b_customers",
+                              "customer_geography.b2c_customers", "customer_geography.revenue"],
+                 "dimensions": ["customer_geography.geography_name"],
+                 "filters": [{"member": "customer_geography.geography_level", "operator": "equals",
+                              "values": ["Zip code"]}]})
+    expected = db(f"""SELECT geography_name, count(DISTINCT customer_id),
+                             count(DISTINCT customer_id) FILTER (WHERE segment_name = 'b2b'),
+                             count(DISTINCT customer_id) FILTER (WHERE segment_name = 'b2c'), sum(revenue)
+                      FROM {G}.vw_customer_geography WHERE geography_level = 'Zip code' GROUP BY 1""")
+    got = {r["geography_name"]: r for r in rows}
+    assert set(got) == {e[0] for e in expected}
+    for name, customers, b2b, b2c, revenue in expected:
+        r = got[name]
+        assert (int(r["customers"]), int(r["b2b_customers"]), int(r["b2c_customers"])) == (customers, b2b, b2c)
+        assert float(r["revenue"]) == pytest.approx(float(revenue), abs=0.01)
+
+
+def test_distance_band_measures(cube, db) -> None:
+    rows = cube({"measures": ["distance_band.customers_in_band", "distance_band.customers_inside",
+                              "distance_band.all_customers", "distance_band.coverage_pct",
+                              "distance_band.band_share_pct", "distance_band.density"],
+                 "dimensions": ["distance_band.band_order", "distance_band.band_label"],
+                 "order": {"distance_band.band_order": "asc"}})
+    buyers = db(f"SELECT count(DISTINCT customer_key) FROM {G}.fact_transaction WHERE amount > 0")[0][0]
+    areas = dict(db(f"SELECT band_order, band_area_sq_mi FROM {G}.vw_distance_bands"))
+    running = 0
+    for r in rows:
+        in_band, inside = int(r["customers_in_band"]), int(r["customers_inside"])
+        running += in_band
+        assert inside == running and int(r["all_customers"]) == buyers
+        assert float(r["coverage_pct"]) == pytest.approx(100 * inside / buyers, abs=0.01)
+        assert float(r["band_share_pct"]) == pytest.approx(100 * in_band / buyers, abs=0.01)
+        area = areas[int(r["band_order"])]
+        if area:
+            assert float(r["density"]) == pytest.approx(in_band / area, abs=1e-6)
+    assert float(rows[-1]["coverage_pct"]) == pytest.approx(100.0)
+
+
+def test_distance_band_total_respects_segment(cube, db) -> None:
+    rows = cube({"measures": ["distance_band.all_customers"],
+                 "dimensions": ["distance_band.segment_name", "distance_band.band_order"]})
+    expected = dict(db(f"""
+        SELECT s.segment_name, count(DISTINCT f.customer_key) FROM {G}.fact_transaction f
+        JOIN {G}.dim_customer c USING (customer_key) JOIN {G}.dim_customer_segment s USING (segment_key)
+        WHERE f.amount > 0 GROUP BY 1"""))
+    for r in rows:
+        assert int(r["all_customers"]) == expected[r["segment_name"]]

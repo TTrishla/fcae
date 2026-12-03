@@ -71,3 +71,9 @@ silver:
 # Customer Atlas view settings (approved on the strategy approval form).
 atlas:
   frequent_months: 3        # distinct months in a year that make a customer Frequent
+  # Distance bands around each client location (Customer Atlas: where customers are).
+  # The outer band is the smallest edge that covers coverage_target of customers (or the largest
+  # edge if none does); inner bands sit at the customer quintiles, rounded up to an edge. 3 to 5 bands.
+  distance_bands:
+    coverage_target: 0.85
+    edges_miles: [1, 2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500]

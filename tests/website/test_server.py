@@ -68,6 +68,15 @@ def test_pages_and_routes(site) -> None:
     assert get(site + "/api/guest-token?dashboard=other")[0] == 404
 
 
+def test_customer_atlas_page(site) -> None:
+    status, body = get(site + "/customer-atlas")
+    assert status == 200
+    assert b"Customer Atlas: where customers are" in body and b'"customer-atlas-geography"' in body
+    assert b'href="/customer-atlas" aria-current="page"' in body and b"{{" not in body
+    status, body = get(site + "/api/guest-token?dashboard=customer-atlas-geography")
+    assert status == 200
+
+
 def test_only_listed_files_are_served(site) -> None:
     for path in ["/server.py", "/../README.md", "/package.json", "/node_modules/"]:
         assert get(site + path)[0] == 404, path
