@@ -7,16 +7,20 @@ Usage: python -m pipelines.gold.build [--client CLIENT_ID]
 from __future__ import annotations
 
 import argparse
+import json
 from typing import Any
 
-from pipelines.common.config import Settings, active_clients, gold_export_dir, load_settings, schema
+from pipelines.common.config import (Settings, active_clients, gold_export_dir, load_settings, schema,
+                                     website_export_file)
 from pipelines.common.warehouse import RunLogEntry, connect, log_run, new_run_id, now, q, render_sql, run_sql_script
-from pipelines.silver.build import silver_table, sql_str
+from pipelines.silver.build import bronze_table, silver_table, sql_str
 
 PIPELINE = "gold_build"
 ATLAS_VIEWS = ["vw_current_region_arc_cd", "vw_customer_new_vs_repeat", "vw_customer_purchase_frequency",
                "vw_customer_year_revenue", "vw_seasonality"]
-GEOGRAPHY_VIEWS = ["vw_customer_distance", "vw_distance_bands", "vw_customer_distance_band", "vw_customer_geography"]
+GEOGRAPHY_VIEWS = ["vw_customer_distance", "vw_distance_bands", "vw_customer_distance_band", "vw_customer_geography",
+                   "vw_operating_radius"]
+FOUNDATION_VIEWS = ["vw_data_foundation_summary", "vw_data_checks", "vw_sample_upload"]  # for the website, exported as JSON
 GOLD_TABLES = ["dim_date", "dim_customer_segment", "dim_location", "dim_client_location", "dim_customer",
                "dim_product_services", "fact_transaction"]
 
@@ -59,6 +63,22 @@ def export_parquet(con: Any, settings: Settings, client: dict[str, Any]) -> None
         con.execute(f"COPY (SELECT * FROM {gold}.{q(name)}) TO '{target}' (FORMAT parquet)")
 
 
+def export_website_json(con: Any, settings: Settings, client: dict[str, Any]) -> None:
+    """For the website: the Data Foundation summary (headline numbers + latest data checks) as JSON, and the
+    data as received in the upload template (sample_upload.csv) to try the instant data check on."""
+    gold = q(schema(client, "gold"))
+    metrics = {m: int(v) for _, m, v in con.execute(
+        f"SELECT metric_order, metric, value FROM {gold}.vw_data_foundation_summary ORDER BY metric_order").fetchall()}
+    checks = [{"check": c, "action": a, "status": s, "rows": int(r), "description": d}
+              for c, a, s, r, d, _ in con.execute(f"SELECT * FROM {gold}.vw_data_checks").fetchall()]
+    out = website_export_file(settings, client)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"client_name": client["display_name"], "metrics": metrics, "checks": checks},
+                              indent=1))
+    sample = str(out.parent / "sample_upload.csv").replace("'", "''")
+    con.execute(f"COPY (SELECT * FROM {gold}.vw_sample_upload) TO '{sample}' (HEADER, DELIMITER ',')")
+
+
 def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tuple[RunLogEntry, dict[str, int]]:
     name = client["display_name"]
     gold = q(schema(client, "gold"))
@@ -78,6 +98,9 @@ def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tup
                                            frequent_months=str(int(client["atlas"]["frequent_months"]))))
             run_sql_script(con, render_sql(settings, "gold/geography_views.sql", gold=gold,
                                            **distance_band_params(client)))
+            run_sql_script(con, render_sql(settings, "gold/foundation_views.sql", gold=gold,
+                                           ops=q(schema(client, "ops")), bronze_table=bronze_table(client),
+                                           silver_table=silver_table(client)))
             counts = {t: con.execute(f"SELECT count(*) FROM {gold}.{q(t)}").fetchone()[0]
                       for t in GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS}
             entry = RunLogEntry(PIPELINE, name, "silver", client["silver"]["table"], "success", rows_in,
@@ -86,6 +109,7 @@ def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tup
             con.execute("COMMIT")
             in_tx = False
             export_parquet(con, settings, client)
+            export_website_json(con, settings, client)
             return entry, counts
         except Exception as exc:  # noqa: BLE001
             if in_tx:

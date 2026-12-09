@@ -27,6 +27,11 @@ cube(`customer_geography`, {
       type: `sum`, sql: `revenue`, format: `currency`,
       meta: { dax: `SUM ( customer_geography[revenue] )` },
     },
+    top_order: {
+      type: `number`, sql: `${customers} * 1000000000 + ${revenue}`, title: `Top 10 sort key`,
+      description: `Sort key for top-N lists: most customers first, ties broken by higher revenue. Not for display.`,
+      meta: { dax: `[Customers] * 1000000000 + [Revenue]` },
+    },
   },
   dimensions: {
     row_id: {
@@ -86,6 +91,11 @@ cube(`distance_band`, {
       description: `Share of customers within the band's outer edge.`,
       meta: { dax: `DIVIDE ( [Customers within], [All customers] ) * 100` },
     },
+    revenue_in_band: {
+      type: `sum`, sql: `revenue`, filters: [{ sql: `${CUBE}.in_band` }], format: `currency`,
+      title: `Revenue in band`,
+      meta: { dax: `CALCULATE ( SUM ( distance_band[revenue] ), distance_band[in_band] = TRUE () )` },
+    },
     band_area: {
       type: `max`, sql: `band_area_sq_mi`, title: `Band area (sq mi)`,
       meta: { dax: `MAX ( distance_band[band_area_sq_mi] )` },
@@ -93,6 +103,11 @@ cube(`distance_band`, {
     outer_miles: {
       type: `max`, sql: `max_miles`, title: `Outer edge (miles)`,
       meta: { dax: `MAX ( distance_band[max_miles] )` },
+    },
+    outer_miles_or_last: {
+      type: `max`, sql: `COALESCE(max_miles, 1000000)`, title: `Band sort key`,
+      description: `Sort key: nearest band first, the open "Over N miles" band last. Not for display.`,
+      meta: { dax: `MAX ( distance_band[band_order] )` },
     },
     density: {
       type: `number`, sql: `${customers_in_band} / NULLIF(${band_area}, 0)`,
@@ -119,5 +134,48 @@ cube(`distance_band`, {
     client_longitude: { sql: `client_longitude`, type: `number` },
     ring_polygon: { sql: `ring_polygon`, type: `string` },
     in_band: { sql: `in_band`, type: `boolean` },
+  },
+});
+
+cube(`operating_radius`, {
+  sql_table: `gold.vw_operating_radius`,
+  title: `Operating radius`,
+  description: `One row per client location and scope (All customers, each segment, each analysis year). ` +
+    `Distances in miles are calculated in gold; filter scope to one value.`,
+  measures: {
+    customers: { type: `sum`, sql: `customers`, meta: { dax: `SUM ( operating_radius[customers] )` } },
+    half_miles: {
+      type: `max`, sql: `half_miles`, title: `Half of customers within (miles)`,
+      meta: { dax: `MAX ( operating_radius[half_miles] )` },
+    },
+    reach_miles: {
+      type: `max`, sql: `reach_miles`, title: `85% of customers within (miles)`,
+      meta: { dax: `MAX ( operating_radius[reach_miles] )` },
+    },
+    average_miles: {
+      type: `max`, sql: `average_miles`, title: `Average distance (miles)`,
+      meta: { dax: `MAX ( operating_radius[average_miles] )` },
+    },
+    furthest_miles: {
+      type: `max`, sql: `furthest_miles`, title: `Furthest customer (miles)`,
+      meta: { dax: `MAX ( operating_radius[furthest_miles] )` },
+    },
+    scope_order_max: {
+      type: `max`, sql: `scope_order`, title: `Scope sort key`,
+      description: `Sort key for rows (segments, then Year 1, 2, 3). Not for display.`,
+      meta: { dax: `MAX ( operating_radius[scope_order] )` },
+    },
+    revenue_inside_half_pct: {
+      type: `max`, sql: `revenue_inside_half_pct`, title: `Revenue inside the half-customer radius %`,
+      meta: { dax: `MAX ( operating_radius[revenue_inside_half_pct] )` },
+    },
+  },
+  dimensions: {
+    row_id: { sql: `client_location || '|' || scope || '|' || scope_value`, type: `string`, primary_key: true },
+    client_location: { sql: `client_location`, type: `string` },
+    scope: { sql: `scope`, type: `string` },
+    scope_value: { sql: `scope_value`, type: `string` },
+    scope_order: { sql: `scope_order`, type: `number` },
+    furthest_place: { sql: `furthest_place`, type: `string` },
   },
 });

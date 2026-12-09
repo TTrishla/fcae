@@ -1,0 +1,59 @@
+<script>
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const num = (v) => Number(v).toLocaleString("en-US");
+  const money = (v) => Number(v).toLocaleString("en-US", {style: "currency", currency: "USD", maximumFractionDigits: 0});
+  const words = {pass: "Pass", fixed: "We fix it", warning: "Worth fixing", blocker: "Must fix"};
+  const out = document.getElementById("result-body");
+
+  function show(r) {
+    document.getElementById("result").hidden = false;
+    const next = document.getElementById("next");
+    if (r.status === "unreadable" || r.status === "missing_columns" || r.status === "error" || r.status === "too_large") {
+      next.hidden = true;
+      const missing = r.missing ? `<p class="muted">Missing: <strong>${r.missing.map(esc).join(", ")}</strong>. Found: ${r.found.map(esc).join(", ")}.</p>` : "";
+      out.innerHTML = `<p><strong style="color: var(--red)">${esc(r.message)}</strong></p>${missing}`;
+      return;
+    }
+    const s = r.summary;
+    const dates = s.first_date ? `${esc(s.first_date)} to ${esc(s.last_date)}` : "not readable";
+    const rows = r.checks.map((c) => `<tr><td>${esc(c.label)}</td><td><span class="badge ${esc(c.status)}">${esc(words[c.status])}</span></td><td class="num">${num(c.rows)}</td></tr>`).join("");
+    const optional = r.optional_missing.length ? `<p class="muted">Not in the file (helpful, not required): ${r.optional_missing.map(esc).join(", ")}.</p>` : "";
+    out.innerHTML = `
+      <div class="grid">
+        <div class="kpi"><span>Lines</span><strong>${num(s.lines)}</strong><span>${num(s.refund_lines)} refund or credit lines</span></div>
+        <div class="kpi"><span>Customers</span><strong>${num(s.customers)}</strong></div>
+        <div class="kpi"><span>Dates</span><strong style="font-size: 18px">${dates}</strong></div>
+        <div class="kpi"><span>Net revenue in the file</span><strong>${money(s.revenue)}</strong><span>${s.categories ?? "no"} product categories</span></div>
+      </div>
+      <table><caption class="muted" style="text-align: left; padding-bottom: 6px">Data checks: lines affected</caption>
+        <thead><tr><th>Check</th><th>Result</th><th class="num">Lines</th></tr></thead><tbody>${rows}</tbody></table>
+      ${optional}`;
+    next.hidden = false;
+    document.getElementById("ready").hidden = r.status !== "ready";
+    document.getElementById("work").style.order = r.status === "ready" ? 1 : -1;
+  }
+
+  async function check(body, query) {
+    out.innerHTML = '<p class="muted">Checking…</p>';
+    document.getElementById("result").hidden = false;
+    try {
+      if (window.fcaeCheckReady) {  // public site: the check runs in the browser (assets/check.js)
+        show(await (await window.fcaeCheckReady)(query ? null : body));
+        return;
+      }
+      const resp = await fetch("/api/check" + query, {method: "POST", body, headers: {"Content-Type": "text/csv"}});
+      show(await resp.json());
+    } catch (err) {
+      show({status: "error", message: "The check could not run: " + err.message});
+    }
+  }
+
+  document.getElementById("upload").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const file = document.getElementById("file").files[0];
+    if (!file) { show({status: "error", message: "Choose a CSV file first."}); return; }
+    if (file.size > {{MAX_MB}} * 1024 * 1024) { show({status: "too_large", message: "The file is larger than {{MAX_MB}} MB."}); return; }
+    check(file, "");
+  });
+  document.getElementById("sample").addEventListener("click", () => check("", "?sample=1"));
+</script>

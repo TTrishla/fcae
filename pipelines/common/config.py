@@ -21,6 +21,8 @@ class Settings:
     clients_dir: Path
     sql_dir: Path
     reference: dict[str, Any]
+    upload_check: dict[str, Any]
+    static_site: dict[str, Any]
 
 
 def _resolve(root: Path, value: str) -> Path:
@@ -46,6 +48,8 @@ def load_settings(
         clients_dir=_resolve(REPO_ROOT, paths["clients_dir"]),
         sql_dir=_resolve(REPO_ROOT, paths["sql_dir"]),
         reference=cfg.get("reference", {}),
+        upload_check=cfg.get("upload_check", {}),
+        static_site=cfg.get("static_site", {}),
     )
 
 
@@ -72,3 +76,8 @@ def schema(client: dict[str, Any], layer: str) -> str:
 def gold_export_dir(settings: Settings, client: dict[str, Any]) -> Path:
     """Parquet copy of a client's gold layer: <exports_dir>/<database>/gold/<table>.parquet."""
     return settings.exports_dir / client["warehouse"]["database"] / "gold"
+
+
+def website_export_file(settings: Settings, client: dict[str, Any]) -> Path:
+    """Data Foundation summary for the website: <exports_dir>/<database>/website/foundation_summary.json."""
+    return settings.exports_dir / client["warehouse"]["database"] / "website" / "foundation_summary.json"

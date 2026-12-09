@@ -191,3 +191,33 @@ def test_distance_band_total_respects_segment(cube, db) -> None:
         WHERE f.amount > 0 GROUP BY 1"""))
     for r in rows:
         assert int(r["all_customers"]) == expected[r["segment_name"]]
+
+
+def test_operating_radius_cube_matches_view(cube, db) -> None:
+    rows = cube({"measures": ["operating_radius.half_miles", "operating_radius.reach_miles",
+                              "operating_radius.customers"],
+                 "dimensions": ["operating_radius.scope", "operating_radius.scope_value"]})
+    expected = {(s, v): (h, r, n) for s, v, h, r, n in db(
+        f"SELECT scope, scope_value, half_miles, reach_miles, customers FROM {G}.vw_operating_radius")}
+    assert {(r["scope"], r["scope_value"]) for r in rows} == set(expected)
+    for r in rows:
+        h, reach, n = expected[(r["scope"], r["scope_value"])]
+        assert float(r["half_miles"]) == pytest.approx(h) and float(r["reach_miles"]) == pytest.approx(reach)
+        assert int(r["customers"]) == n
+
+
+def test_revenue_in_band_sums_to_total(cube, db) -> None:
+    rows = cube({"measures": ["distance_band.revenue_in_band"], "dimensions": ["distance_band.band_order"]})
+    total = db(f"SELECT sum(revenue) FROM {G}.vw_customer_geography WHERE geography_level = 'Zip code'")[0][0]
+    assert sum(float(r["revenue_in_band"]) for r in rows) == pytest.approx(float(total), abs=0.01)
+
+
+def test_top_order_breaks_ties_by_revenue(cube) -> None:
+    rows = cube({"measures": ["customer_geography.customers", "customer_geography.revenue",
+                              "customer_geography.top_order"],
+                 "dimensions": ["customer_geography.geography_name"],
+                 "filters": [{"member": "customer_geography.geography_level", "operator": "equals",
+                              "values": ["Zip code"]}],
+                 "order": {"customer_geography.top_order": "desc"}, "limit": 10})
+    keys = [(int(r["customers"]), float(r["revenue"])) for r in rows]
+    assert keys == sorted(keys, reverse=True) and len(keys) == 10

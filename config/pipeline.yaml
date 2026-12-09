@@ -12,3 +12,23 @@ reference:
     # US Census Gazetteer, ZCTA internal points (public domain).
     url: https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_zcta_national.zip
     file: 2024_Gaz_zcta_national.txt
+
+# Website "Check your data": the upload template and the instant checks (pipelines/check/upload.py).
+upload_check:
+  max_megabytes: 20
+  required_columns: [invoice_number, line_id, invoice_date, customer_id, zipcode, revenue, quantity]
+  optional_columns: [customer_name, customer_type, address_1, city, state, product_service, product_category]
+  customer_types: [b2b, b2c]
+
+# Public website (static, GitHub Pages): website/static_site.py asks Cube for every report number and
+# writes the pages, the data (JSON) and the scripts to out_dir. Cube's API secret comes from the
+# CUBEJS_API_SECRET environment variable or semantic/.env.
+static_site:
+  out_dir: site                        # generated, never committed
+  cube_url: http://127.0.0.1:4000/cubejs-api/v1
+  base: /fcae/                         # GitHub Pages address: https://ttrishla.github.io/fcae/
+  libraries:                           # loaded by the visitor's browser from jsDelivr, pinned
+    echarts: https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js
+    leaflet_js: https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js
+    leaflet_css: https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css
+    duckdb_wasm: https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.32.0/+esm

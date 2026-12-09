@@ -156,11 +156,14 @@ ORDER BY b.client_location_key, b.band_order;
 -- Customers by distance band, for density and coverage. One row per customer, analysis year, client
 -- location and band the customer is INSIDE (distance <= the band's outer edge), so counting customers by
 -- band gives "customers within": the running coverage. in_band marks the band the customer falls in.
+-- revenue = the customer's net revenue that year at that client location (count it on in_band rows only).
 CREATE OR REPLACE VIEW {gold}.vw_customer_distance_band AS
 WITH customer_years AS (
-    SELECT DISTINCT f.customer_key, f.client_location_key, d.analysis_year, d.analysis_year_label
+    SELECT f.customer_key, f.client_location_key, d.analysis_year,
+           max(d.analysis_year_label) AS analysis_year_label, sum(f.amount) AS revenue
     FROM {gold}.fact_transaction f JOIN {gold}.dim_date d USING (date_key)
-    WHERE f.amount > 0
+    GROUP BY f.customer_key, f.client_location_key, d.analysis_year
+    HAVING max(f.amount) > 0
 )
 SELECT
     c.client_name, c.customer_id, s.segment_name, b.client_location,
@@ -168,7 +171,8 @@ SELECT
     b.band_order, b.band_label, b.min_miles, b.max_miles, b.band_area_sq_mi,
     b.client_latitude, b.client_longitude, b.ring_polygon,
     dist.distance_miles,
-    (dist.distance_miles > b.min_miles OR b.band_order = 1) AS in_band
+    (dist.distance_miles > b.min_miles OR b.band_order = 1) AS in_band,
+    y.revenue
 FROM customer_years y
 JOIN {gold}.vw_customer_distance dist USING (customer_key, client_location_key)
 JOIN {gold}.vw_distance_bands b
@@ -215,3 +219,43 @@ SELECT client_name, customer_id, customer_name, segment_name, client_location, a
        analysis_year_label, 'State', 3, state, zip_code, city, state, latitude, longitude, geocode_level,
        distance_miles, revenue
 FROM base;
+
+-- Operating radius: how far a client location's customers are, for all customers, each segment and each
+-- analysis year (scope). half_miles / reach_miles = distance within which 50% / 85% of the scope's
+-- customers are; revenue_inside_half_pct = share of the scope's revenue from customers within half_miles.
+CREATE OR REPLACE VIEW {gold}.vw_operating_radius AS
+WITH zip_rows AS (
+    SELECT * FROM {gold}.vw_customer_geography WHERE geography_level = 'Zip code' AND distance_miles IS NOT NULL
+),
+scoped AS (
+    SELECT client_name, client_location, 'All customers' AS scope, 'All customers' AS scope_value,
+           0 AS scope_order, customer_id, max(distance_miles) AS distance_miles, sum(revenue) AS revenue,
+           max(city || ', ' || zip_code) AS place
+    FROM zip_rows GROUP BY client_name, client_location, customer_id
+    UNION ALL
+    SELECT client_name, client_location, 'Segment', upper(segment_name), 1, customer_id,
+           max(distance_miles), sum(revenue), max(city || ', ' || zip_code)
+    FROM zip_rows GROUP BY client_name, client_location, segment_name, customer_id
+    UNION ALL
+    SELECT client_name, client_location, 'Year', analysis_year_label, 1 + analysis_year, customer_id,
+           max(distance_miles), sum(revenue), max(city || ', ' || zip_code)
+    FROM zip_rows GROUP BY client_name, client_location, analysis_year, analysis_year_label, customer_id
+),
+radius AS (
+    SELECT client_name, client_location, scope, scope_value, scope_order,
+           count(DISTINCT customer_id)                AS customers,
+           sum(revenue)                               AS revenue,
+           round(quantile_cont(distance_miles, 0.5), 1)  AS half_miles,
+           round(quantile_cont(distance_miles, 0.85), 1) AS reach_miles,
+           round(avg(distance_miles), 1)              AS average_miles,
+           round(max(distance_miles), 1)              AS furthest_miles,
+           arg_max(place, distance_miles)             AS furthest_place
+    FROM scoped GROUP BY client_name, client_location, scope, scope_value, scope_order
+)
+SELECT r.*,
+       round(100.0 * (SELECT sum(s.revenue) FROM scoped s
+                      WHERE s.client_location = r.client_location AND s.scope = r.scope
+                        AND s.scope_value = r.scope_value AND s.distance_miles <= r.half_miles)
+             / NULLIF(r.revenue, 0), 1) AS revenue_inside_half_pct
+FROM radius r
+ORDER BY client_location, scope_order, scope_value;

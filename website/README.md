@@ -1,6 +1,10 @@
 # FCAE website (local)
 
-Website pages that show the Superset dashboards. For now it runs only on this computer.
+The FCAE website flow: home, check your data, Data Foundation, Customer Atlas (three pages) and Industry
+Analysis. Report pages embed Superset dashboards on this computer; the public copy on GitHub Pages draws
+the same charts without Superset (see *Public website* below).
+
+Wireframe of every page: https://claude.ai/artifact/51VJzKsv8KyiFnu9z44qkN
 
 ## Open the website (every day)
 
@@ -34,24 +38,37 @@ Still failing? Look at the logs: `.run/cube.log`, `.run/superset.log`, `.run/web
 make setup semantic-setup superset-setup website-setup   # install everything
 make foodhub                                             # data: raw -> bronze -> silver -> gold
 make up                                                  # start (the page shows an error until the next line)
-make superset-cube superset-embed superset-dashboard superset-atlas  # connect Superset to Cube, embed role, build dashboards
+make superset-cube superset-embed superset-reports  # connect Superset to Cube, embed role, build every dashboard
 ```
 
 ## Pages
 
-| Address | Dashboard (slug) | Built by |
+In order (Back / Next on each page follow it):
+
+| Address | What it shows | Built by |
 | --- | --- | --- |
-| http://localhost:3000 | Data Foundation Summary (`data-foundation-summary`) | `make superset-dashboard` |
-| http://localhost:3000/customer-atlas | Customer Atlas: where customers are (`customer-atlas-geography`) | `make superset-atlas` |
+| `/` | Home: what FCAE does, the three products, how it works | `website/pages/home.html` |
+| `/check` | Check your data: upload a CSV (or try the food hub sample) and get the instant data check | `website/pages/check.html`, `pipelines/check/upload.py` |
+| `/data-foundation` | What Data Foundation did to the data, every data check, then the Data Foundation Summary dashboard | gold export (`make gold`) + `make superset-dashboard` |
+| `/customer-atlas` | Customer Atlas summary: customers, repeat / one-time, status, B2B / B2C, buying pattern | `make superset-summary` |
+| `/customer-atlas/where` | Where customers are: map and top 10 zip codes, cities or states | `make superset-atlas` |
+| `/customer-atlas/radius` | Operating radius: distances, density by distance band, revenue by band, reach | `make superset-radius` |
+| `/industry` | Industry Analysis: what it will show (needs market data, no numbers yet) | `website/pages/industry.html` |
+
+The upload check reads the file in DuckDB, returns the summary and deletes the file: nothing is stored.
+Its columns and size limit are in `config/pipeline.yaml` (`upload_check`). The Data Foundation numbers
+and the sample upload file are written by `make gold` to `data/exports/<database>/website/` (never committed).
 
 ## Add a new page
 
-Every page uses the one template, `website/index.html` (header, menu, embedded dashboard).
+Every page uses one layout, `website/layout.html` (header, menu, tabs, Back / Next).
 
-1. **Build the dashboard in Superset from code** (a script in `reporting/superset/`, like
-   `build_atlas_geography.py`, so it can be rebuilt). The script also allows embedding on `localhost:3000`.
-2. **Add the page** to `PAGES` in `website/server.py`: its address, dashboard slug, menu label, title,
-   description line and frame height. The menu, the guest-token allow-list and the page itself follow from it.
+1. **Content**: put the page body in `website/pages/<name>.html`. **Dashboard**: build it in Superset from
+   code (a script in `reporting/superset/`, like `build_atlas_radius.py`, using `publish()` so it can be
+   rebuilt and is allowed to embed on `localhost:3000`).
+2. **Add the page** to `PAGES` in `website/server.py`, in flow order: address, menu label (or a `group`
+   and `tab`), title, step, description, and `body` and/or dashboard `slug` and frame `height`.
+   The menu, tabs, Back / Next and the guest-token allow-list follow from it.
 3. `make down` then `make up`, and open the new address.
 
 ## How it fits together
@@ -61,10 +78,36 @@ browser (localhost:3000) --asks for a guest token--> website/server.py --logs in
 browser <--dashboard in a frame-- Superset (localhost:8088) --MEASURE(...)--> Cube --> gold Parquet
 ```
 
-- `server.py` serves only the pages in `PAGES`, the files listed in `STATIC`, and `/api/guest-token`.
+- `server.py` serves only the pages in `PAGES`, the files listed in `STATIC`, `/api/guest-token` and
+  `POST /api/check` (the upload check, size-limited).
 - Guest tokens last 5 minutes (the page renews them), open only the dashboards of the pages in `PAGES`,
   and use the read-only Superset role "FCAE Embedded".
 - Superset lets only `localhost:3000` show its dashboards in a frame (`WEBSITE_ORIGINS` in
   `reporting/superset/superset_config.py`).
 
-Going public later needs a server for Cube and Superset, HTTPS, a real login, and those addresses updated.
+## Public website (free, GitHub Pages)
+
+**https://ttrishla.github.io/fcae/** — the same pages, for anyone, with nothing running on a server.
+
+- **Report pages:** `website/static_site.py` asks Cube (REST API) for every chart of the four dashboards and
+  every filter value, and writes the answers to `data/<slug>.json`. `website/static/reports.js` draws them in
+  the browser (ECharts, and Leaflet maps on OpenStreetMap). The browser only shows numbers: it never adds,
+  divides or ranks them. The chart list mirrors the Superset builders in `reporting/superset/`: change a
+  dashboard there, change `REPORTS` in `static_site.py` too.
+- **Check your data:** runs in the visitor's browser with DuckDB-WASM (`website/static/check.js`); the file is
+  never uploaded. Its SQL comes from `pipelines/check/upload.py` (`browser_plan`), so both versions run the same
+  checks (a test proves they agree).
+- **Publishing:** every push to `main` runs `.github/workflows/pages.yml`: synthetic data → gold → tests → Cube →
+  `make site` → GitHub Pages. No data is committed. Settings and library versions: `static_site` in
+  `config/pipeline.yaml`.
+
+Look at it on this computer before pushing (Cube running, `make semantic`):
+
+```
+make site-preview      # builds into .run/site-preview and serves http://localhost:3001
+```
+
+Once (repo owner): GitHub → the repo → **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+
+Superset stays the tool for building and editing dashboards on this computer; the public site does not need it.
+A client-facing version with real data would need a login and a server: not now (synthetic data only).

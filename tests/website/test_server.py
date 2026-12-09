@@ -60,23 +60,70 @@ def get(url: str) -> tuple[int, bytes]:
         return e.code, e.read()
 
 
-def test_pages_and_routes(site) -> None:
-    status, body = get(site + "/")
-    assert status == 200 and b"Data Foundation Summary" in body
-    status, body = get(site + "/api/guest-token?dashboard=data-foundation-summary")
+def post(url: str, body: bytes) -> tuple[int, dict]:
+    req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "text/csv"})
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_every_page_renders(site) -> None:
+    for path, page in server.PAGES.items():
+        status, body = get(site + path)
+        assert status == 200, path
+        assert page["title"].encode() in body.replace(b"&#x27;", b"'") and b"{{" not in body, path
+        if "slug" in page:
+            assert json.dumps(page["slug"]).encode() in body
+
+
+def test_menu_and_flow(site) -> None:
+    _, body = get(site + "/customer-atlas/where")
+    assert b'href="/customer-atlas" aria-current="page">Customer Atlas' in body  # the group's menu entry
+    assert b'href="/customer-atlas/where" aria-current="page">Where customers are' in body  # its tab
+    assert b'href="/customer-atlas">' in body and b'href="/customer-atlas/radius">' in body  # back / next
+    _, home = get(site + "/")
+    assert b'href="/check"' in home
+
+
+def test_guest_tokens(site) -> None:
+    status, body = get(site + "/api/guest-token?dashboard=customer-atlas-radius")
     assert status == 200 and json.loads(body)["token"] == "t"
     assert get(site + "/api/guest-token?dashboard=other")[0] == 404
 
 
-def test_customer_atlas_page(site) -> None:
-    status, body = get(site + "/customer-atlas")
-    assert status == 200
-    assert b"Customer Atlas: where customers are" in body and b'"customer-atlas-geography"' in body
-    assert b'href="/customer-atlas" aria-current="page"' in body and b"{{" not in body
-    status, body = get(site + "/api/guest-token?dashboard=customer-atlas-geography")
-    assert status == 200
+def test_data_foundation_page_uses_the_gold_export(site, gold_run, settings, monkeypatch) -> None:
+    monkeypatch.setattr(server, "load_settings", lambda: settings)  # the test warehouse, not data/exports
+    _, body = get(site + "/data-foundation")
+    assert b"Lines received" in body and b"Every data check" in body and b"run <code>make gold" not in body
+
+
+def test_check_an_uploaded_file(site) -> None:
+    good = (b"invoice_number,line_id,invoice_date,customer_id,zipcode,revenue,quantity\n"
+            b"INV-1,1,2026-01-05,C-1,44113,120.00,10\n")
+    status, result = post(site + "/api/check", good)
+    assert status == 200 and result["status"] == "ready" and result["summary"]["lines"] == 1
+    status, result = post(site + "/api/check", b"a,b\n1,2\n")
+    assert result["status"] == "missing_columns"
+    assert post(site + "/api/check", b"")[1]["status"] == "error"
+
+
+def test_check_the_sample_file(site, gold_run, settings, monkeypatch) -> None:
+    monkeypatch.setattr(server, "load_settings", lambda: settings)
+    status, result = post(site + "/api/check?sample=1", b"")
+    assert status == 200 and result["status"] == "ready" and result["summary"]["customers"] == 94
+
+
+def test_upload_size_limit(site, monkeypatch) -> None:
+    settings = server.load_settings()
+    small = type(settings)(**{**settings.__dict__, "upload_check": {**settings.upload_check, "max_megabytes": 0}})
+    monkeypatch.setattr(server, "load_settings", lambda: small)
+    status, result = post(site + "/api/check", b"x" * 100)
+    assert status == 413 and result["status"] == "too_large"
 
 
 def test_only_listed_files_are_served(site) -> None:
-    for path in ["/server.py", "/../README.md", "/package.json", "/node_modules/"]:
+    for path in ["/server.py", "/../README.md", "/package.json", "/node_modules/", "/layout.html",
+                 "/pages/home.html"]:
         assert get(site + path)[0] == 404, path
