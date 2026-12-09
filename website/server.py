@@ -154,7 +154,11 @@ def foundation_body() -> str:
         'month by month, products and buying pattern.</p></div>')
 
 
-def page_body(page: dict[str, Any]) -> str:
+PRIVACY = {False: "The file is checked and then deleted: nothing is kept.",
+           True: "The file is checked here, in your browser: it is never uploaded or kept."}
+
+
+def page_body(page: dict[str, Any], static: bool = False) -> str:
     body = page.get("body", "")
     if body == "foundation":
         text = foundation_body()
@@ -163,15 +167,32 @@ def page_body(page: dict[str, Any]) -> str:
     else:
         text = ""
     if "slug" in page:
-        text += (ROOT / "pages" / "dashboard.html").read_text()
+        text += (ROOT / "pages" / ("report.html" if static else "dashboard.html")).read_text()
     cfg = load_settings().upload_check
     return fill(text, {"HEIGHT": str(int(page.get("height", 1200))), "MAX_MB": str(cfg["max_megabytes"]),
                        "REQUIRED": html.escape(", ".join(cfg["required_columns"])),
-                       "OPTIONAL": html.escape(", ".join(cfg["optional_columns"]))})
+                       "OPTIONAL": html.escape(", ".join(cfg["optional_columns"])),
+                       "SLUG": html.escape(page.get("slug", "")), "PRIVACY": PRIVACY[static]})
 
 
-def render_page(path: str) -> str:
-    """Fill layout.html for one page: menu, group tabs, content and/or dashboard, Back / Next."""
+def static_scripts(page: dict[str, Any], base: str) -> str:
+    """Scripts for the public (static) site: charts drawn in the browser from data/<slug>.json, and the
+    upload check run in the browser (DuckDB-WASM). See website/static_site.py."""
+    libs = load_settings().static_site["libraries"]
+    out = ""
+    if "script" in page:
+        out += f'<script>window.fcaeCheckReady = import("{base}assets/check.js").then((m) => m.check);</script>\n'
+        out += page_body({"body": page["script"]}, static=True)
+    if "slug" in page:
+        out += (f'<script src="{libs["leaflet_js"]}"></script>\n<script src="{libs["echarts"]}"></script>\n'
+                f'<script src="{base}assets/reports.js"></script>\n'
+                f'<script>fcaeReport("{base}data/{page["slug"]}.json", "{libs["leaflet_css"]}");</script>\n')
+    return out
+
+
+def render_page(path: str, base: str = "/", static: bool = False) -> str:
+    """Fill layout.html for one page: menu, group tabs, content and/or dashboard, Back / Next.
+    static=True renders the public site's version (no Superset, no server API); base prefixes every link."""
     page = PAGES[path]
     group = page.get("group")
     nav = "\n      ".join(link(p, v["nav"], p == path or (group is not None and v.get("group") == group))
@@ -186,14 +207,18 @@ def render_page(path: str) -> str:
     nxt = (f'<a class="next" href="{FLOW[i + 1]}">{html.escape(PAGES[FLOW[i + 1]].get("tab") or PAGES[FLOW[i + 1]]["nav"])} →</a>'
            if i < len(FLOW) - 1 else "")
     scripts = ""
-    if "script" in page:
-        scripts += page_body({"body": page["script"]})
-    if "slug" in page:
-        scripts += fill((ROOT / "pages" / "embed.js.html").read_text(), {"SLUG": json.dumps(page["slug"])})
-    return fill((ROOT / "layout.html").read_text(), {
+    if static:
+        scripts = static_scripts(page, base)
+    else:
+        if "script" in page:
+            scripts += page_body({"body": page["script"]})
+        if "slug" in page:
+            scripts += fill((ROOT / "pages" / "embed.js.html").read_text(), {"SLUG": json.dumps(page["slug"])})
+    text = fill((ROOT / "layout.html").read_text(), {
         "TITLE": html.escape(page["title"]), "SUBTITLE": html.escape(page["subtitle"]),
-        "STEP": html.escape(page["step"]), "NAV": nav, "TABS": tabs, "BODY": page_body(page),
+        "STEP": html.escape(page["step"]), "NAV": nav, "TABS": tabs, "BODY": page_body(page, static),
         "FLOW": f'<nav class="flow" aria-label="Pages">{back}{nxt}</nav>', "SCRIPTS": scripts})
+    return text.replace('href="/', f'href="{base}') if base != "/" else text
 
 
 def run_check(body: bytes, sample: bool) -> dict[str, Any]:

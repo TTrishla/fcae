@@ -1,0 +1,67 @@
+# Public website on GitHub Pages: https://ttrishla.github.io/fcae/
+# On every push to main: generate the synthetic data (seeded), run raw -> bronze -> silver -> gold, run the
+# tests, start Cube on the gold export, build the static site from Cube's answers and publish it.
+# No data is committed: it is generated here, inside the run. Needs Settings -> Pages -> Source: GitHub Actions.
+name: Website (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: semantic/package-lock.json
+      - name: Install
+        run: |
+          pip install -r requirements.txt
+          make semantic-setup
+      - name: Census zip code file (cached)
+        uses: actions/cache@v4
+        with:
+          path: data/reference
+          key: reference-${{ hashFiles('config/pipeline.yaml') }}
+      - name: Synthetic data, raw -> gold
+        run: make foodhub PY=python
+      - name: Tests
+        run: make test PY=python
+      - name: Start Cube on the gold export
+        run: |
+          cd semantic && nohup npx cubejs-server > ../cube.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:4000/readyz && exit 0; sleep 2; done
+          cat cube.log; exit 1
+      - name: Build the static website
+        run: make site PY=python
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

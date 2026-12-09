@@ -2,7 +2,7 @@
 # Bronze, silver and gold run for clients with status: active in config/clients/.
 PY ?= .venv/bin/python
 
-.PHONY: setup data reference bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-summary superset-radius superset-reports superset-embed superset website-setup website up down test clean-data
+.PHONY: setup data reference bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-summary superset-radius superset-reports superset-embed superset website-setup website site site-preview up down test clean-data
 
 SUPERSET_DIR := reporting/superset
 SUPERSET_ENV := set -a && . ./.env && set +a && export SUPERSET_CONFIG_PATH=$$PWD/superset_config.py FLASK_APP=superset
@@ -75,6 +75,14 @@ website-setup: ## once: install the Superset embedding library for the website
 
 website:    ## run the website on this machine: http://localhost:3000 (needs Cube and Superset running)
 	set -a && . $(SUPERSET_DIR)/.env && set +a && $(PY) -m website.server
+
+site:       ## build the public website (static, for GitHub Pages) into site/ (needs Cube running: make semantic)
+	$(PY) -m website.static_site
+
+site-preview: ## build the public website for this computer and open it: http://localhost:3001
+	$(PY) -m website.static_site --base / --out .run/site-preview
+	@echo "Preview: http://localhost:3001 (Ctrl+C to stop)"
+	$(PY) -m http.server 3001 --bind 127.0.0.1 --directory .run/site-preview
 
 up:         ## start Cube, Superset and the website, then open http://localhost:3000
 	@scripts/up.sh

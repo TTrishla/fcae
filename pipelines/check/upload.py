@@ -61,6 +61,41 @@ def checks(required: list[str], columns: list[str], customer_types: list[str]) -
     ]
 
 
+def lines_sql(columns: list[str]) -> str:
+    """Table `lines` from `up`: _copy is 1 for the first of identical lines; _id_variants counts the different
+    lines that share an invoice number + line id."""
+    return f"""CREATE TABLE lines AS
+               WITH copies AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY {", ".join(columns)}) AS _copy FROM up)
+               SELECT *, count(*) FILTER (WHERE _copy = 1)
+                             OVER (PARTITION BY invoice_number, line_id) AS _id_variants
+               FROM copies"""
+
+
+SUMMARY_SQL = f"""SELECT count(*), count(DISTINCT trim(customer_id)),
+                         min(TRY_CAST(trim(invoice_date) AS DATE)), max(TRY_CAST(trim(invoice_date) AS DATE)),
+                         sum({AMOUNT.format(c='revenue')}),
+                         count(*) FILTER (WHERE {AMOUNT.format(c='revenue')} < 0)
+                  FROM lines"""
+CATEGORIES_SQL = "SELECT count(DISTINCT trim(product_category)) FROM lines WHERE NOT " + blank("product_category")
+
+
+def browser_plan(settings: Settings | None = None) -> dict[str, Any]:
+    """The same check for the public (static) website, run in the visitor's browser with DuckDB-WASM.
+
+    The browser maps the file's columns with the same rule as clean_name, creates `up` with every template
+    column (a column the file lacks is NULL, so it never fails a check) and `zips`, then runs these
+    statements. A check whose `needs` are not in the file is skipped, as in check_file."""
+    settings = settings or load_settings()
+    cfg = settings.upload_check
+    required, optional = list(cfg["required_columns"]), list(cfg["optional_columns"])
+    columns = required + optional
+    return {"max_megabytes": cfg["max_megabytes"], "required": required, "optional": optional,
+            "lines_sql": lines_sql(columns), "summary_sql": SUMMARY_SQL, "categories_sql": CATEGORIES_SQL,
+            "checks": [{"check": c.name, "label": c.label, "severity": c.severity,
+                        "sql": f"SELECT count(*) FROM lines WHERE {c.predicate}", "needs": list(c.needs)}
+                       for c in checks(required, columns, cfg["customer_types"])]}
+
+
 def clean_name(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", name.strip().lower()).strip("_")
 
@@ -87,13 +122,7 @@ def check_file(path: Path, settings: Settings | None = None) -> dict[str, Any]:
         con.execute(f"CREATE TABLE up AS SELECT {select} FROM raw")
         con.execute("CREATE TABLE zips AS SELECT trim(GEOID) AS zipcode FROM read_csv(?, delim = '\t', "
                     "header = true, all_varchar = true)", [str(zip_centroid_file(settings))])
-        cols = ", ".join(present)
-        # _copy: 1 for the first of identical lines; _id_variants: different lines sharing invoice + line id
-        con.execute(f"""CREATE TABLE lines AS
-                        WITH copies AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY {cols}) AS _copy FROM up)
-                        SELECT *, count(*) FILTER (WHERE _copy = 1)
-                                      OVER (PARTITION BY invoice_number, line_id) AS _id_variants
-                        FROM copies""")
+        con.execute(lines_sql(present))
         results = []
         for c in checks(required, present, cfg["customer_types"]):
             if not all(n in present for n in c.needs):
@@ -101,15 +130,8 @@ def check_file(path: Path, settings: Settings | None = None) -> dict[str, Any]:
             rows = con.execute(f"SELECT count(*) FROM lines WHERE {c.predicate}").fetchone()[0]
             results.append({"check": c.name, "label": c.label, "severity": c.severity, "rows": int(rows),
                             "status": "pass" if rows == 0 else c.severity})
-        summary = con.execute(f"""
-            SELECT count(*), count(DISTINCT trim(customer_id)),
-                   min(TRY_CAST(trim(invoice_date) AS DATE)), max(TRY_CAST(trim(invoice_date) AS DATE)),
-                   sum({AMOUNT.format(c='revenue')}),
-                   count(*) FILTER (WHERE {AMOUNT.format(c='revenue')} < 0)
-            FROM lines""").fetchone()
-        categories = (con.execute("SELECT count(DISTINCT trim(product_category)) FROM lines "
-                                  "WHERE NOT " + blank("product_category")).fetchone()[0]
-                      if "product_category" in present else None)
+        summary = con.execute(SUMMARY_SQL).fetchone()
+        categories = con.execute(CATEGORIES_SQL).fetchone()[0] if "product_category" in present else None
         blockers = sum(r["rows"] for r in results if r["severity"] == "blocker")
         return {
             "status": "ready" if blockers == 0 else "needs_work",

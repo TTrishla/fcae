@@ -35,3 +35,6 @@ website/node_modules/
 
 # Local run logs (make up)
 .run/
+
+# Public website (static build, make site)
+site/

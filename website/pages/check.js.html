@@ -37,6 +37,10 @@
     out.innerHTML = '<p class="muted">Checking…</p>';
     document.getElementById("result").hidden = false;
     try {
+      if (window.fcaeCheckReady) {  // public site: the check runs in the browser (assets/check.js)
+        show(await (await window.fcaeCheckReady)(query ? null : body));
+        return;
+      }
       const resp = await fetch("/api/check" + query, {method: "POST", body, headers: {"Content-Type": "text/csv"}});
       show(await resp.json());
     } catch (err) {

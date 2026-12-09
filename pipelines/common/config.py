@@ -22,6 +22,7 @@ class Settings:
     sql_dir: Path
     reference: dict[str, Any]
     upload_check: dict[str, Any]
+    static_site: dict[str, Any]
 
 
 def _resolve(root: Path, value: str) -> Path:
@@ -48,6 +49,7 @@ def load_settings(
         sql_dir=_resolve(REPO_ROOT, paths["sql_dir"]),
         reference=cfg.get("reference", {}),
         upload_check=cfg.get("upload_check", {}),
+        static_site=cfg.get("static_site", {}),
     )
 
 

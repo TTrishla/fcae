@@ -1,7 +1,8 @@
 # FCAE website (local)
 
 The FCAE website flow: home, check your data, Data Foundation, Customer Atlas (three pages) and Industry
-Analysis. Report pages embed Superset dashboards. For now it runs only on this computer.
+Analysis. Report pages embed Superset dashboards on this computer; the public copy on GitHub Pages draws
+the same charts without Superset (see *Public website* below).
 
 Wireframe of every page: https://claude.ai/artifact/51VJzKsv8KyiFnu9z44qkN
 
@@ -84,4 +85,29 @@ browser <--dashboard in a frame-- Superset (localhost:8088) --MEASURE(...)--> Cu
 - Superset lets only `localhost:3000` show its dashboards in a frame (`WEBSITE_ORIGINS` in
   `reporting/superset/superset_config.py`).
 
-Going public later needs a server for Cube and Superset, HTTPS, a real login, and those addresses updated.
+## Public website (free, GitHub Pages)
+
+**https://ttrishla.github.io/fcae/** — the same pages, for anyone, with nothing running on a server.
+
+- **Report pages:** `website/static_site.py` asks Cube (REST API) for every chart of the four dashboards and
+  every filter value, and writes the answers to `data/<slug>.json`. `website/static/reports.js` draws them in
+  the browser (ECharts, and Leaflet maps on OpenStreetMap). The browser only shows numbers: it never adds,
+  divides or ranks them. The chart list mirrors the Superset builders in `reporting/superset/`: change a
+  dashboard there, change `REPORTS` in `static_site.py` too.
+- **Check your data:** runs in the visitor's browser with DuckDB-WASM (`website/static/check.js`); the file is
+  never uploaded. Its SQL comes from `pipelines/check/upload.py` (`browser_plan`), so both versions run the same
+  checks (a test proves they agree).
+- **Publishing:** every push to `main` runs `.github/workflows/pages.yml`: synthetic data → gold → tests → Cube →
+  `make site` → GitHub Pages. No data is committed. Settings and library versions: `static_site` in
+  `config/pipeline.yaml`.
+
+Look at it on this computer before pushing (Cube running, `make semantic`):
+
+```
+make site-preview      # builds into .run/site-preview and serves http://localhost:3001
+```
+
+Once (repo owner): GitHub → the repo → **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+
+Superset stays the tool for building and editing dashboards on this computer; the public site does not need it.
+A client-facing version with real data would need a login and a server: not now (synthetic data only).
