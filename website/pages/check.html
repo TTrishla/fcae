@@ -1,0 +1,34 @@
+<section class="card">
+  <h2>1. Upload a file</h2>
+  <p class="muted">A CSV file with one row per invoice line, up to {{MAX_MB}} MB. The file is checked and then deleted: nothing is kept.</p>
+  <form id="upload" style="display: flex; flex-direction: column; gap: 14px">
+    <label for="file" style="border: 2px dashed #C9CED6; border-radius: 10px; padding: 32px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; cursor: pointer">
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"></path><path d="M7 9l5-5 5 5"></path><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path></svg>
+      <strong>Choose a CSV file</strong>
+      <input id="file" name="file" type="file" accept=".csv,text/csv" style="font: inherit; font-size: 14px">
+    </label>
+    <div style="display: flex; gap: 10px; flex-wrap: wrap">
+      <button class="btn" type="submit">Check my file</button>
+      <button class="btn secondary" type="button" id="sample">Try it with the food hub sample</button>
+    </div>
+  </form>
+  <p class="muted"><strong>Needed columns:</strong> {{REQUIRED}}. <strong>Helpful:</strong> {{OPTIONAL}}. Column names can use spaces or capitals.</p>
+</section>
+
+<section class="card" id="result" hidden aria-live="polite">
+  <h2>2. Your instant data summary</h2>
+  <div id="result-body"></div>
+</section>
+
+<section class="grid" id="next" hidden style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr))">
+  <article class="card" id="ready">
+    <h3>Your data is ready</h3>
+    <p class="muted">Go straight to your reports. Small fixes like extra spaces and duplicate lines are made for you.</p>
+    <div><a class="btn" href="/customer-atlas">Skip to Customer Atlas</a></div>
+  </article>
+  <article class="card" id="work">
+    <h3>Your data needs work</h3>
+    <p class="muted">Choose Data Foundation and we clean and complete it, or fix the file yourself and upload it again.</p>
+    <div><a class="btn" href="/data-foundation">Get Data Foundation</a></div>
+  </article>
+</section>

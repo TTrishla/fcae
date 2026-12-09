@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} · FCAE</title>
+<style>
+  :root { --red: #991B1B; --blue: #1D4ED8; --deep: #1E3A8A; --ink: #16181D; --muted: #5B6270; --line: #E3E6EB; --bg: #F5F6F8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); line-height: 1.5; }
+  a { color: var(--blue); }
+  header { background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
+  .bar { max-width: 1320px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+  .brand { font-weight: 700; font-size: 18px; letter-spacing: 0.04em; color: var(--blue); text-decoration: none; }
+  nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 14px; padding: 8px 12px; border-radius: 6px; }
+  nav a:hover { color: var(--ink); background: var(--bg); }
+  nav a[aria-current="page"] { color: var(--red); background: #FBEFEF; font-weight: 600; }
+  .tabs { max-width: 1320px; margin: 0 auto; padding: 0 24px; display: flex; gap: 4px; flex-wrap: wrap; }
+  .tabs a { color: var(--muted); text-decoration: none; font-size: 14px; padding: 10px 14px; border-bottom: 2px solid transparent; }
+  .tabs a[aria-current="page"] { color: var(--red); border-bottom-color: var(--red); font-weight: 600; }
+  main { max-width: 1320px; margin: 0 auto; padding: 28px 24px 48px; display: flex; flex-direction: column; gap: 20px; }
+  .step { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin: 0; }
+  h1 { margin: 0; font-size: 30px; line-height: 1.2; }
+  h2 { margin: 0; font-size: 20px; color: var(--red); }
+  h3 { margin: 0; font-size: 17px; color: var(--red); }
+  .sub { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+  .muted { color: var(--muted); font-size: 14px; margin: 0; }
+  .kpi { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+  .kpi span { display: block; font-size: 13px; color: var(--muted); }
+  .kpi strong { display: block; font-size: 28px; color: var(--deep); margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 20px; border-radius: 8px; background: var(--blue); color: #fff; font-weight: 600; font-size: 15px; text-decoration: none; border: 0; cursor: pointer; font-family: inherit; }
+  .btn.secondary { background: #fff; color: var(--deep); border: 1px solid #C9CED6; }
+  .btn:focus-visible, a:focus-visible { outline: 3px solid #93C5FD; outline-offset: 2px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 8px 10px; }
+  td { border-bottom: 1px solid var(--line); padding: 8px 10px; font-variant-numeric: tabular-nums; }
+  td.num, th.num { text-align: right; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+  .badge.pass { background: #DBEAFE; color: var(--deep); }
+  .badge.fixed { background: #E0E7FF; color: #3730A3; }
+  .badge.warning { background: #FEF3C7; color: #92400E; }
+  .badge.blocker, .badge.rejected { background: #FBEFEF; color: var(--red); }
+  #dashboard { background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; min-height: 400px; }
+  #dashboard iframe { display: block; width: 100%; min-height: var(--dash-height, 1200px); border: 0; }
+  .status { padding: 48px 24px; color: var(--muted); font-size: 14px; }
+  .status strong { color: var(--red); }
+  .flow { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 20px; }
+  .flow a { text-decoration: none; font-weight: 600; font-size: 15px; }
+  .flow .next { margin-left: auto; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="brand" href="/">FCAE</a>
+    <nav aria-label="Main">
+      {{NAV}}
+    </nav>
+  </div>
+  {{TABS}}
+</header>
+<main>
+  <div>
+    <p class="step">{{STEP}}</p>
+    <h1>{{TITLE}}</h1>
+    <p class="sub">{{SUBTITLE}}</p>
+  </div>
+  {{BODY}}
+  {{FLOW}}
+</main>
+{{SCRIPTS}}
+</body>
+</html>

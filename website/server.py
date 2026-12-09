@@ -1,4 +1,5 @@
-"""FCAE website (local): pages with Superset dashboards embedded.
+"""FCAE website (local): the page flow (home, check your data, Data Foundation, Customer Atlas, Industry
+Analysis) with Superset dashboards embedded and an instant data check for uploaded files.
 
 The browser never sees a Superset password. It asks this server for a guest token; the server
 logs in to Superset, finds the dashboard's embed id and asks Superset for a short-lived token
@@ -11,6 +12,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import tempfile
 import urllib.parse
 import urllib.request
 from http.cookiejar import CookieJar
@@ -18,23 +20,50 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from pipelines.check.upload import check_file
+from pipelines.common.config import load_clients, load_settings, website_export_file
+
 ROOT = Path(__file__).resolve().parent
 SUPERSET_API = os.environ.get("SUPERSET_URL", "http://127.0.0.1:8088")         # server -> Superset
 SUPERSET_PUBLIC = os.environ.get("SUPERSET_PUBLIC_URL", "http://localhost:8088")  # browser -> Superset
 HOST, PORT = "127.0.0.1", int(os.environ.get("WEBSITE_PORT", "3000"))
-# URL path -> the dashboard it shows. Every page uses the index.html template.
+CLIENT = os.environ.get("WEBSITE_CLIENT", "demo_foodhub")  # the example client the reports show
+DEMO = "Regional food hub (demo)"
+
+# The website flow, in order. Every page uses layout.html. A page shows content (pages/<body>), a
+# dashboard (slug), or both. "group" pages share one menu entry and show tabs.
 PAGES: dict[str, dict[str, Any]] = {
-    "/": {"slug": "data-foundation-summary", "nav": "Data Foundation Summary",
-          "title": "Data Foundation Summary",
-          "subtitle": "Regional food hub (demo) · how the business is doing, what sells, and how customers buy",
-          "height": 1400},
-    "/customer-atlas": {"slug": "customer-atlas-geography", "nav": "Customer Atlas: where customers are",
-                        "title": "Customer Atlas: where customers are",
-                        "subtitle": "Regional food hub (demo) · customers by zip code, city and state, and how far "
-                                    "they are from the warehouse",
-                        "height": 1850},
+    "/": {"nav": "Home", "title": "FCAE: Foundation, Customer Atlas, Expansion", "step": "Home",
+          "subtitle": "Know your customers, find where to grow next, and put a dollar figure on it.",
+          "body": "home.html"},
+    "/check": {"nav": "Check your data", "title": "Check your data", "step": "Step 1",
+               "subtitle": "Upload your transactions and see in seconds whether they are ready for reports.",
+               "body": "check.html", "script": "check.js.html"},
+    "/data-foundation": {"nav": "Data Foundation", "title": "Data Foundation: what we did to the data",
+                         "step": "Step 2 · Example: " + DEMO,
+                         "subtitle": "Every fix is counted, so you can see exactly what changed between the file "
+                                     "received and the clean data.",
+                         "body": "foundation", "slug": "data-foundation-summary", "height": 1900},
+    "/customer-atlas": {"nav": "Customer Atlas", "group": "atlas", "tab": "Summary",
+                        "title": "Customer Atlas: who your customers are", "step": "Step 3 · " + DEMO,
+                        "subtitle": "How many customers, repeat or one-time, current, new or previous, B2B or "
+                                    "B2C, and how they buy.",
+                        "slug": "customer-atlas-summary", "height": 1150},
+    "/customer-atlas/where": {"group": "atlas", "tab": "Where customers are",
+                              "title": "Customer Atlas: where your customers are", "step": "Step 3 · " + DEMO,
+                              "subtitle": "Customers by zip code, city and state.",
+                              "slug": "customer-atlas-geography", "height": 1050},
+    "/customer-atlas/radius": {"group": "atlas", "tab": "Operating radius",
+                               "title": "Customer Atlas: operating radius", "step": "Step 3 · " + DEMO,
+                               "subtitle": "How far your customers are from you, how dense they are, and where "
+                                           "the revenue comes from.",
+                               "slug": "customer-atlas-radius", "height": 2000},
+    "/industry": {"nav": "Industry Analysis", "title": "Industry Analysis", "step": "Step 4",
+                  "subtitle": "How your customers compare with the whole market around you.",
+                  "body": "industry.html"},
 }
-DASHBOARDS = {page["slug"] for page in PAGES.values()}  # slugs the website may embed
+DASHBOARDS = {page["slug"] for page in PAGES.values() if "slug" in page}  # slugs the website may embed
+FLOW = list(PAGES)  # Back / Next follow this order
 
 STATIC = {  # URL path -> (file, content type). Only these files are served.
     "/embedded-sdk.js": (ROOT / "node_modules/@superset-ui/embedded-sdk/bundle/index.js",
@@ -73,21 +102,140 @@ def guest_token(slug: str, client_factory: Any = SupersetClient) -> dict[str, st
     return {"token": token, "dashboardId": embed_id, "supersetUrl": SUPERSET_PUBLIC}
 
 
-def render_page(path: str) -> str:
-    """Fill the index.html template for one page: its title, dashboard and the menu."""
-    page = PAGES[path]
-    current = ' aria-current="page"'
-    nav = "\n      ".join(f'<a href="{html.escape(p)}"{current if p == path else ""}>{html.escape(v["nav"])}</a>'
-                           for p, v in PAGES.items())
-    values = {"TITLE": html.escape(page["title"]), "SUBTITLE": html.escape(page["subtitle"]), "NAV": nav,
-              "SLUG": json.dumps(page["slug"]), "HEIGHT": str(int(page["height"]))}
-    text = (ROOT / "index.html").read_text()
+def fill(text: str, values: dict[str, str]) -> str:
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", value)
     return text
 
 
+def link(path: str, label: str, current: bool) -> str:
+    mark = ' aria-current="page"' if current else ""
+    return f'<a href="{html.escape(path)}"{mark}>{html.escape(label)}</a>'
+
+
+def foundation_body() -> str:
+    """The Data Foundation work summary, from the gold export (exports_dir/<database>/website)."""
+    settings = load_settings()
+    client = next(c for c in load_clients(settings) if c["client_id"] == CLIENT)
+    path = website_export_file(settings, client)
+    if not path.exists():
+        return '<section class="card"><p class="muted">No Data Foundation summary yet: run <code>make gold</code>.</p></section>'
+    data = json.loads(path.read_text())
+    m, checks = data["metrics"], data["checks"]
+    fixed = [c for c in checks if c["status"] != "pass"]
+    kpis = [("Lines received", m["lines_received"], f"from {m['sources']} sources"),
+            ("Clean lines", m["clean_lines"], "ready for reports"),
+            ("Customers", m["customers"], "one key each"),
+            ("Mapped customers", m["mapped_customers"],
+             f"{round(100 * m['mapped_customers'] / max(m['customers'], 1))}% · "
+             + ("at street level" if m["street_level_customers"] == m["mapped_customers"] else "at zip code centre"))]
+    work = [("Data check", f"{m['lines_received']:,} lines read and {len(checks)} checks run; "
+                           f"{m['lines_received'] - m['clean_lines']:,} line(s) removed. "
+                           + (f"{len(fixed)} check(s) found something to fix (below)." if fixed else "Nothing to fix.")),
+            ("Customer key", f"{m['customers']:,} customers, one key each, across {m['sources']} sources."),
+            ("Location", f"{m['mapped_customers']:,} of {m['customers']:,} customers placed on the map"
+                         + (f"; {m['customers'] - m['street_level_customers']:,} at their zip code centre"
+                            if m["street_level_customers"] < m["mapped_customers"] else "") + "."),
+            ("Categories", f"Products grouped into {m['categories']} categories.")]
+    labels = {"pass": "Pass", "fixed": "Fixed", "warning": "Warning", "rejected": "Removed"}
+    table = "".join(f'<tr><td>{html.escape(c["description"][:1].upper() + c["description"][1:])}</td><td><span class="badge {html.escape(c["status"])}">'
+                    f'{labels.get(c["status"], html.escape(c["status"]))}</span></td><td class="num">{c["rows"]:,}</td></tr>'
+                    for c in checks)
+    return (
+        '<div class="grid">' + "".join(f'<div class="kpi"><span>{t}</span><strong>{v:,}</strong><span>{html.escape(n)}</span></div>'
+                                       for t, v, n in kpis) + '</div>'
+        '<div><h2>What we did</h2><p class="muted">The four parts of Data Foundation.</p></div>'
+        '<div class="grid">' + "".join(f'<article class="card"><h3>{t}</h3><p class="muted">{html.escape(d)}</p></article>'
+                                       for t, d in work) + '</div>'
+        '<section class="card"><h2>Every data check</h2>'
+        '<table><thead><tr><th>Check</th><th>Result</th><th class="num">Lines</th></tr></thead>'
+        f'<tbody>{table}</tbody></table></section>'
+        '<div><h2>Business snapshot</h2><p class="muted">The clean data, ready for reports: revenue by year, '
+        'month by month, products and buying pattern.</p></div>')
+
+
+def page_body(page: dict[str, Any]) -> str:
+    body = page.get("body", "")
+    if body == "foundation":
+        text = foundation_body()
+    elif body:
+        text = (ROOT / "pages" / body).read_text()
+    else:
+        text = ""
+    if "slug" in page:
+        text += (ROOT / "pages" / "dashboard.html").read_text()
+    cfg = load_settings().upload_check
+    return fill(text, {"HEIGHT": str(int(page.get("height", 1200))), "MAX_MB": str(cfg["max_megabytes"]),
+                       "REQUIRED": html.escape(", ".join(cfg["required_columns"])),
+                       "OPTIONAL": html.escape(", ".join(cfg["optional_columns"]))})
+
+
+def render_page(path: str) -> str:
+    """Fill layout.html for one page: menu, group tabs, content and/or dashboard, Back / Next."""
+    page = PAGES[path]
+    group = page.get("group")
+    nav = "\n      ".join(link(p, v["nav"], p == path or (group is not None and v.get("group") == group))
+                           for p, v in PAGES.items() if "nav" in v)
+    tabs = ""
+    if group:
+        tabs = '<nav class="tabs" aria-label="Customer Atlas">' + "".join(
+            link(p, v["tab"], p == path) for p, v in PAGES.items() if v.get("group") == group) + "</nav>"
+    i = FLOW.index(path)
+    back = (f'<a href="{FLOW[i - 1]}">← {html.escape(PAGES[FLOW[i - 1]].get("tab") or PAGES[FLOW[i - 1]]["nav"])}</a>'
+            if i > 0 else "")
+    nxt = (f'<a class="next" href="{FLOW[i + 1]}">{html.escape(PAGES[FLOW[i + 1]].get("tab") or PAGES[FLOW[i + 1]]["nav"])} →</a>'
+           if i < len(FLOW) - 1 else "")
+    scripts = ""
+    if "script" in page:
+        scripts += page_body({"body": page["script"]})
+    if "slug" in page:
+        scripts += fill((ROOT / "pages" / "embed.js.html").read_text(), {"SLUG": json.dumps(page["slug"])})
+    return fill((ROOT / "layout.html").read_text(), {
+        "TITLE": html.escape(page["title"]), "SUBTITLE": html.escape(page["subtitle"]),
+        "STEP": html.escape(page["step"]), "NAV": nav, "TABS": tabs, "BODY": page_body(page),
+        "FLOW": f'<nav class="flow" aria-label="Pages">{back}{nxt}</nav>', "SCRIPTS": scripts})
+
+
+def run_check(body: bytes, sample: bool) -> dict[str, Any]:
+    """Run the instant data check on an uploaded CSV (deleted afterwards) or on the client's sample file."""
+    settings = load_settings()
+    if sample:
+        client = next(c for c in load_clients(settings) if c["client_id"] == CLIENT)
+        path = website_export_file(settings, client).parent / "sample_upload.csv"
+        if not path.exists():
+            return {"status": "error", "message": "No sample file yet: run make gold."}
+        return check_file(path, settings)
+    if not body.strip():
+        return {"status": "error", "message": "The file is empty."}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "upload.csv"
+        path.write_bytes(body)
+        return check_file(path, settings)
+
+
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:  # noqa: N802 (http.server naming)
+        url = urllib.parse.urlparse(self.path)
+        if url.path != "/api/check":
+            self.send(404, b"Not found", "text/plain")
+            return
+        limit = int(load_settings().upload_check["max_megabytes"]) * 1024 * 1024
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0 or length > limit:
+            self.send(413, json.dumps({"status": "too_large", "message": "The file is too large."}).encode(),
+                      "application/json")
+            return
+        body = self.rfile.read(length)
+        sample = urllib.parse.parse_qs(url.query).get("sample", [""])[0] == "1"
+        try:
+            result = run_check(body, sample)
+        except Exception as exc:  # noqa: BLE001 - report any failure to the page, never a stack trace
+            result = {"status": "error", "message": f"The check could not run ({type(exc).__name__})."}
+        self.send(200, json.dumps(result).encode(), "application/json")
+
     def do_GET(self) -> None:  # noqa: N802 (http.server naming)
         url = urllib.parse.urlparse(self.path)
         if url.path == "/api/guest-token":

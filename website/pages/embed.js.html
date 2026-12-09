@@ -1,0 +1,23 @@
+<script src="/embedded-sdk.js"></script>
+<script>
+  const SLUG = {{SLUG}};
+  async function guestToken() {
+    const resp = await fetch(`/api/guest-token?dashboard=${SLUG}`);
+    const body = await resp.json();
+    if (!resp.ok) throw new Error(body.error || resp.statusText);
+    return body;
+  }
+  guestToken()
+    .then(({ dashboardId, supersetUrl }) => supersetEmbeddedSdk.embedDashboard({
+      id: dashboardId,
+      supersetDomain: supersetUrl,
+      mountPoint: document.getElementById("dashboard"),
+      fetchGuestToken: async () => (await guestToken()).token,  // the SDK refreshes it before it expires
+      dashboardUiConfig: { hideTitle: true, filters: { expanded: true, visible: true } },
+    }))
+    .catch((err) => {
+      document.getElementById("status").innerHTML =
+        "<strong>The dashboard could not load.</strong> Is everything running? Start it with <code>make up</code>. (" +
+        String(err.message).replace(/[<>&]/g, "") + ")";
+    });
+</script>

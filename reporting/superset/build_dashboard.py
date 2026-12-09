@@ -252,3 +252,39 @@ def build() -> str:
 
 if __name__ == "__main__":
     print(f"{TITLE}: {build()}")
+
+
+def publish(api: Superset, title: str, slug: str, specs: list[dict[str, Any]],
+            layout_fn: Any, filters_fn: Any, metadata: dict[str, Any] | None = None) -> str:
+    """Replace a dashboard: create its charts, lay them out, add filters, allow the website to embed it,
+    then check every chart returns rows from Cube. layout_fn(charts, titles) -> positions;
+    filters_fn(charts) -> native filter list."""
+    for old in api.find("dashboard", "slug", slug):
+        for c in api.get(f"/api/v1/dashboard/{old['id']}/charts")["result"]:
+            api.delete(f"/api/v1/chart/{c['id']}")
+        api.delete(f"/api/v1/dashboard/{old['id']}")
+    dash_id = api.post("/api/v1/dashboard/", {"dashboard_title": title, "slug": slug, "published": True})["id"]
+    charts, titles = {}, {}
+    for spec in specs:
+        ds_id = int(spec["params"]["datasource"].split("__")[0])
+        charts[spec["key"]] = api.post("/api/v1/chart/", {
+            "slice_name": spec["title"], "viz_type": spec["viz"], "datasource_id": ds_id,
+            "datasource_type": "table", "params": json.dumps(spec["params"]),
+            "query_context": query_context(spec, ds_id), "dashboards": [dash_id]})["id"]
+        titles[spec["key"]] = spec["title"]
+    meta = {"color_scheme": "fcae_blues", "refresh_frequency": 0, "cross_filters_enabled": False,
+            "native_filter_configuration": filters_fn(charts), **(metadata or {})}
+    positions = layout_fn(charts, titles)
+    api.put(f"/api/v1/dashboard/{dash_id}", {"position_json": json.dumps(positions),
+                                             "json_metadata": json.dumps({**meta, "positions": positions})})
+    api.post(f"/api/v1/dashboard/{dash_id}/embedded", {"allowed_domains": WEBSITE_ORIGINS})
+    failed = []
+    for key, chart_id in charts.items():
+        r = api.s.get(f"{BASE}/api/v1/chart/{chart_id}/data/", timeout=120)
+        rows = r.json().get("result", [{}])[0].get("rowcount", 0) if r.ok else 0
+        print(f"  {key:16} {rows} rows")
+        if not rows:
+            failed.append(f"{key}: {r.status_code} {r.text[:300]}")
+    if failed:
+        raise SystemExit("Charts without data:\n  " + "\n  ".join(failed))
+    return f"{BASE}/superset/dashboard/{slug}/"

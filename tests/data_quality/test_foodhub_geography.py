@@ -99,3 +99,37 @@ def test_geography_levels_reconcile_to_the_fact(gold_run, db) -> None:
     for _, customers, revenue in rows:
         assert customers == buyers
         assert revenue == fact_total
+
+
+def test_band_revenue_reconciles_to_buyer_revenue(gold_run, db) -> None:
+    in_band = db(f"SELECT sum(revenue) FROM {G}.vw_customer_distance_band WHERE in_band")[0][0]
+    by_geo = db(f"SELECT sum(revenue) FROM {G}.vw_customer_geography WHERE geography_level = 'Zip code'")[0][0]
+    assert in_band == by_geo
+
+
+def test_operating_radius_follows_distances(gold_run, db) -> None:
+    rows = db(f"SELECT scope, scope_value, customers, half_miles, reach_miles, furthest_miles, "
+              f"revenue_inside_half_pct FROM {G}.vw_operating_radius")
+    scopes = {r[0] for r in rows}
+    assert scopes == {"All customers", "Segment", "Year"}
+    distances = sorted(r[0] for r in db(f"SELECT distance_miles FROM {G}.vw_customer_distance"))
+    everyone = next(r for r in rows if r[0] == "All customers")
+    assert everyone[2] == len(distances)
+    assert everyone[5] == pytest.approx(max(distances), abs=0.05)
+    for _, _, customers, half, reach, furthest, pct in rows:
+        assert 0 < half <= reach <= furthest and 0 <= pct <= 100 and customers > 0
+    segments = sum(r[2] for r in rows if r[0] == "Segment")
+    assert segments == everyone[2]  # each customer has one segment
+
+
+def test_foundation_summary_export(gold_run, settings, foodhub, db) -> None:
+    from pipelines.common.config import website_export_file
+    data = json.loads(website_export_file(settings, foodhub).read_text())
+    m = data["metrics"]
+    assert m["lines_received"] == db("SELECT count(*) FROM bronze_fcae_foodhub.transactions")[0][0]
+    assert m["clean_lines"] == db(f"SELECT count(*) FROM {G}.fact_transaction")[0][0]
+    assert m["customers"] == db(f"SELECT count(*) FROM {G}.dim_customer")[0][0]
+    assert m["lines_received"] >= m["clean_lines"] and m["mapped_customers"] <= m["customers"]
+    names = [c["check"] for c in data["checks"]]
+    assert names and len(names) == len(set(names))  # one run only
+    assert all(c["status"] in {"pass", "fixed", "warning", "rejected"} for c in data["checks"])

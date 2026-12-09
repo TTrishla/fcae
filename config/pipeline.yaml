@@ -12,3 +12,10 @@ reference:
     # US Census Gazetteer, ZCTA internal points (public domain).
     url: https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_zcta_national.zip
     file: 2024_Gaz_zcta_national.txt
+
+# Website "Check your data": the upload template and the instant checks (pipelines/check/upload.py).
+upload_check:
+  max_megabytes: 20
+  required_columns: [invoice_number, line_id, invoice_date, customer_id, zipcode, revenue, quantity]
+  optional_columns: [customer_name, customer_type, address_1, city, state, product_service, product_category]
+  customer_types: [b2b, b2c]
