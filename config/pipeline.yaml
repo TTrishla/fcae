@@ -20,7 +20,7 @@ upload_check:
   optional_columns: [customer_name, customer_type, address_1, city, state, product_service, product_category]
   customer_types: [b2b, b2c]
 
-# Website "Book a call" (Home and Check your data, both websites): a booking page such as Calendly or
+# Website "Book a call" (end of Home; next to "Your data needs work" on Check your data; both websites): a booking page such as Calendly or
 # Cal.com, where visitors pick a time. Empty = the section is not shown.
 contact:
   booking_url: ""

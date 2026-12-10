@@ -160,16 +160,18 @@ PRIVACY = {False: "The file is checked and then deleted: nothing is kept.",
 
 
 def book_call(text: str) -> str:
-    """Fill every {{BOOK_CALL:<sentence>}} with the "Book a call" section (contact.booking_url in
-    config/pipeline.yaml), or remove it while no booking page is set."""
+    """Fill every {{BOOK_CALL:<sentence>}} (a full-width section) and {{BOOK_CALL_CARD:<sentence>}} (a card
+    in a row of cards) with "Book a call" (contact.booking_url in config/pipeline.yaml), or remove it while no
+    booking page is set."""
     url = str(load_settings().contact.get("booking_url") or "").strip()
 
     def section(match: re.Match[str]) -> str:
         if not url.startswith("https://"):
             return ""
-        return fill((ROOT / "pages" / "book_call.html").read_text(),
-                    {"BOOK_URL": html.escape(url), "BOOK_TEXT": html.escape(match.group(1))})
-    return re.sub(r"\{\{BOOK_CALL:([^}]*)\}\}", section, text)
+        template = "book_call_card.html" if match.group(1) else "book_call.html"
+        return fill((ROOT / "pages" / template).read_text(),
+                    {"BOOK_URL": html.escape(url), "BOOK_TEXT": html.escape(match.group(2))})
+    return re.sub(r"\{\{BOOK_CALL(_CARD)?:([^}]*)\}\}", section, text)
 
 
 def page_body(page: dict[str, Any], static: bool = False) -> str:
