@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import tempfile
 import urllib.parse
 import urllib.request
@@ -158,6 +159,19 @@ PRIVACY = {False: "The file is checked and then deleted: nothing is kept.",
            True: "The file is checked here, in your browser: it is never uploaded or kept."}
 
 
+def book_call(text: str) -> str:
+    """Fill every {{BOOK_CALL:<sentence>}} with the "Book a call" section (contact.booking_url in
+    config/pipeline.yaml), or remove it while no booking page is set."""
+    url = str(load_settings().contact.get("booking_url") or "").strip()
+
+    def section(match: re.Match[str]) -> str:
+        if not url.startswith("https://"):
+            return ""
+        return fill((ROOT / "pages" / "book_call.html").read_text(),
+                    {"BOOK_URL": html.escape(url), "BOOK_TEXT": html.escape(match.group(1))})
+    return re.sub(r"\{\{BOOK_CALL:([^}]*)\}\}", section, text)
+
+
 def page_body(page: dict[str, Any], static: bool = False) -> str:
     body = page.get("body", "")
     if body == "foundation":
@@ -168,6 +182,7 @@ def page_body(page: dict[str, Any], static: bool = False) -> str:
         text = ""
     if "slug" in page:
         text += (ROOT / "pages" / ("report.html" if static else "dashboard.html")).read_text()
+    text = book_call(text)
     cfg = load_settings().upload_check
     return fill(text, {"HEIGHT": str(int(page.get("height", 1200))), "MAX_MB": str(cfg["max_megabytes"]),
                        "REQUIRED": html.escape(", ".join(cfg["required_columns"])),

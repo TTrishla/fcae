@@ -127,3 +127,19 @@ def test_only_listed_files_are_served(site) -> None:
     for path in ["/server.py", "/../README.md", "/package.json", "/node_modules/", "/layout.html",
                  "/pages/home.html"]:
         assert get(site + path)[0] == 404, path
+
+
+@pytest.mark.parametrize("url, shown", [("https://cal.com/example/fcae", True), ("", False),
+                                        ("javascript:alert(1)", False)])
+def test_book_a_call_only_on_home_and_check(monkeypatch, url: str, shown: bool) -> None:
+    import dataclasses
+    settings = dataclasses.replace(server.load_settings(), contact={"booking_url": url})
+    monkeypatch.setattr(server, "load_settings", lambda: settings)
+    for path in server.PAGES:
+        for static in (False, True):
+            page = server.render_page(path, base="/fcae/" if static else "/", static=static)
+            assert "{{BOOK_CALL" not in page and "{{BOOK" not in page
+            expected = shown and path in ("/", "/check")
+            assert ('id="book-call"' in page) is expected, (path, static)
+            if expected:
+                assert f'href="{url}" target="_blank" rel="noopener noreferrer"' in page
