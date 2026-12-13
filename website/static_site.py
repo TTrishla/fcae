@@ -375,12 +375,11 @@ def penetration_report() -> dict[str, Any]:
               "they are often the biggest opportunities. Unusually high = above the upper quartile + 1.5 × IQR. "
               "Benchmark method agreed with you on 12 December 2026.")],
         [text("Your strongest zip codes", "Penetration and the level each zip code reaches")],
-        [{**table("strongest", "", pz, ("zip_label", "Zip code"),
-                  [("distance_miles_max", "Miles", "d1"), ("target_market", "Target market", "int"),
-                   ("customers", "Customers", "int"), ("penetration_pct", "Penetration", "p2")],
-                  seg, ("penetration_pct", "desc"), 12, 0, [{"member": f"{pz}.zip_penetration_pct", "operator": "gt",
-                                                             "values": ["0"]}], 10),
-          }],
+        [text_table("strongest", pz, [("zip_label", "Zip code"), ("level_reached", "Level")], "penetration_pct",
+                    [{"member": f"{pz}.zip_penetration_pct", "operator": "gt", "values": ["0"]}], 12,
+                    [("distance_miles_max", "Miles", "d1"), ("target_market", "Target market", "int"),
+                     ("customers", "Customers", "int"), ("penetration_pct", "Penetration", "p2")],
+                    desc=True, limit=10, filters=seg)],
         [text("Potential in your area", "Extra revenue a year if every zip code inside your radius reached each "
                                         "level, including zip codes with no customers yet")],
         [vbar("potential", "potential_zip", "level", "potential", "money", ("level_order_min", "asc"), 6, 420, seg),
@@ -481,10 +480,11 @@ def path_report() -> dict[str, Any]:
 
 def text_table(key: str, cube: str, dims: list[tuple[str, str]], order: str, where: list[dict[str, Any]],
                width: int = 12, measures: list[tuple[str, str, str]] | None = None, desc: bool = False,
-               limit: int = 50) -> dict[str, Any]:
+               limit: int = 50, filters: list[str] | None = None) -> dict[str, Any]:
     """A table with several text columns (and optional measures), ordered by a measure (shown only if listed)."""
     shown = measures or []
-    return {"key": key, "type": "table", "title": "", "width": width, "height": 0, "cube": cube, "filters": [],
+    return {"key": key, "type": "table", "title": "", "width": width, "height": 0, "cube": cube,
+            "filters": filters or [],
             "columns": [{"key": d, "label": h} for d, h in dims]
                        + [{"key": m, "label": h, "format": f, "bar": False} for m, h, f in shown],
             "query": {"dimensions": [f"{cube}.{d}" for d, _ in dims],

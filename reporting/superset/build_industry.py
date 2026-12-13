@@ -94,6 +94,12 @@ def table(key: str, title: str, dataset: str, cols: list[tuple[str, str]], measu
             "query": {"columns": groupby, "metrics": metrics, "filters": f, "orderby": [[o, not descending]]}}
 
 
+def tilted(spec: Spec, degrees: int = 30) -> Spec:
+    """Tilt the x labels: Superset hides a label that would overlap its neighbour (e.g. "Remarkable")."""
+    spec["params"]["xAxisLabelRotation"] = degrees
+    return spec
+
+
 def finish(specs: list[Spec], ds: dict[str, int]) -> list[Spec]:
     for spec in specs:
         spec["params"].update({"viz_type": spec["viz"], "datasource": f"{ds[spec['dataset']]}__table"})
@@ -308,9 +314,9 @@ def penetration(api: Superset) -> str:
                            "verbose_name": m["label"]} for m in (customers, market, pen))]},
          "query": {"columns": ["longitude", "latitude", "zip_label", "level_reached"],
                    "metrics": [customers, market, pen], "filters": []}},
-        columns_chart("levels", "Benchmark levels", "benchmark_level", "level_label",
-                      [("penetration_pct", "Penetration a zip code must reach %")], ",.3f",
-                      order="level_order_min", ascending=False),
+        tilted(columns_chart("levels", "Benchmark levels", "benchmark_level", "level_label",
+                             [("penetration_pct", "Penetration a zip code must reach %")], ",.3f",
+                             order="level_order_min", ascending=False)),
         columns_chart("groups", "How the zip codes are used", "penetration_zip", "zip_group_label",
                       [("zip_codes", "Zip codes")], ",.0f", order="zip_group_order_min"),
         line_chart("bands", "Penetration by distance band", "penetration_band", "band_label",
