@@ -12,7 +12,7 @@ import json
 from typing import Any
 
 from pipelines.common.config import (Settings, active_clients, gold_export_dir, load_settings, schema,
-                                     website_export_file)
+                                     home_story_file, website_export_file)
 from pipelines.common.warehouse import RunLogEntry, connect, log_run, new_run_id, now, q, render_sql, run_sql_script
 from pipelines.reference.market import ensure_market_data, figures
 from pipelines.reference.zip_centroids import ensure_zip_centroids
@@ -31,6 +31,7 @@ MARKET_VIEWS = ["vw_benchmark_level_setting", "vw_revenue_per_customer", "vw_mar
                 "vw_competitor_trend", "vw_competitor_change", "vw_competitor_zip", "vw_competitor_type",
                 "vw_industry_standard", "vw_market_share", "vw_share_scenario", "vw_expansion_city",
                 "vw_expansion_path", "vw_ideal_customer", "vw_persona", "vw_persona_story", "vw_partner_zip", "vw_partner_type"]
+STORY_VIEWS = ["vw_home_story", "vw_home_story_points"]  # the Home page story, exported as JSON
 FOUNDATION_VIEWS = ["vw_data_foundation_summary", "vw_data_checks", "vw_sample_upload"]  # for the website, exported as JSON
 GOLD_TABLES = ["dim_date", "dim_customer_segment", "dim_location", "dim_client_location", "dim_customer",
                "dim_product_services", "fact_transaction"]
@@ -162,6 +163,14 @@ def export_website_json(con: Any, settings: Settings, client: dict[str, Any]) ->
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"client_name": client["display_name"], "metrics": metrics, "checks": checks},
                               indent=1))
+    if client.get("market"):  # the Home page story: its facts and the customer points for its map
+        facts = {f: (t if t is not None else v) for f, v, t in
+                 con.execute(f"SELECT fact, value, text FROM {gold}.vw_home_story").fetchall()}
+        points = [list(r) for r in con.execute(f"SELECT * FROM {gold}.vw_home_story_points").fetchall()]
+        home_story_file(settings, client).write_text(json.dumps(
+            {"client_name": client["display_name"], "city": client["client_locations"][0].get("city", ""),
+             "radius_miles": client["market"].get("radius_miles"),
+             "facts": facts, "points": points}, indent=1))
     sample = str(out.parent / "sample_upload.csv").replace("'", "''")
     con.execute(f"COPY (SELECT * FROM {gold}.vw_sample_upload) TO '{sample}' (HEADER, DELIMITER ',')")
 
@@ -192,6 +201,7 @@ def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tup
                 params = {"gold": gold, **market_params(settings, client)}
                 run_sql_script(con, render_sql(settings, "gold/market_tables.sql", **params))
                 run_sql_script(con, render_sql(settings, "gold/market_views.sql", **params))
+                run_sql_script(con, render_sql(settings, "gold/story_views.sql", gold=gold))
             counts = {t: con.execute(f"SELECT count(*) FROM {gold}.{q(t)}").fetchone()[0]
                       for t in GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS + market_names(client)}
             entry = RunLogEntry(PIPELINE, name, "silver", client["silver"]["table"], "success", rows_in,

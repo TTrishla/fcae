@@ -22,7 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from pipelines.check.upload import check_file
-from pipelines.common.config import load_clients, load_settings, website_export_file
+from pipelines.common.config import home_story_file, load_clients, load_settings, website_export_file
+from website.story.home import render as render_story
 
 ROOT = Path(__file__).resolve().parent
 SUPERSET_API = os.environ.get("SUPERSET_URL", "http://127.0.0.1:8088")         # server -> Superset
@@ -36,7 +37,7 @@ DEMO = "Regional food hub (demo)"
 PAGES: dict[str, dict[str, Any]] = {
     "/": {"nav": "Home", "title": "FCAE: Foundation, Customer Atlas, Expansion", "step": "Home",
           "subtitle": "Know your customers, find where to grow next, and put a dollar figure on it.",
-          "body": "home.html"},
+          "body": "home.html", "story": True},  # the story (website/story/home.py) once make gold has run
     "/check": {"nav": "Check your data", "title": "Check your data", "step": "Step 1",
                "subtitle": "Upload your transactions and see in seconds whether they are ready for reports.",
                "body": "check.html", "script": "check.js.html"},
@@ -153,6 +154,14 @@ def link(path: str, label: str, current: bool) -> str:
     return f'<a href="{html.escape(path)}"{mark}>{html.escape(label)}</a>'
 
 
+def home_story() -> dict[str, Any] | None:
+    """The Home story's facts and map points (gold export home_story.json), or None before make gold."""
+    settings = load_settings()
+    client = next(c for c in load_clients(settings) if c["client_id"] == CLIENT)
+    path = home_story_file(settings, client)
+    return json.loads(path.read_text()) if path.exists() else None
+
+
 def foundation_body() -> str:
     """The Data Foundation work summary, from the gold export (exports_dir/<database>/website)."""
     settings = load_settings()
@@ -250,6 +259,11 @@ def render_page(path: str, base: str = "/", static: bool = False) -> str:
     """Fill layout.html for one page: menu, group tabs, content and/or dashboard, Back / Next.
     static=True renders the public site's version (no Superset, no server API); base prefixes every link."""
     page = PAGES[path]
+    if page.get("story"):
+        story = home_story()
+        if story is not None:
+            text = render_story(story, str(load_settings().contact.get("booking_url") or "").strip())
+            return text.replace('href="/', f'href="{base}') if base != "/" else text
     group = page.get("group")
     nav = "\n      ".join(link(p, v["nav"], p == path or (group is not None and v.get("group") == group))
                            for p, v in PAGES.items() if "nav" in v)

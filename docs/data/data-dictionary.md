@@ -900,3 +900,31 @@ Partner candidates by type inside the radius: businesses, zip codes, and busines
 | `zip_codes` | BIGINT |
 | `businesses_in_top_10_zips` | HUGEINT |
 
+## Home page story (`gold_fcae_foodhub`)
+
+Built by `sql/gold/story_views.sql` and exported by `make gold` to `website/home_story.json` (with the client name, city and radius). The Home page (`website/story/home.py`) only formats and draws these.
+
+### `vw_home_story`
+
+Every number and word the story shows, one row per fact: `value` for numbers, `text` for words (e.g. city names, the busiest month, the top partner zip codes as `zip city|types`).
+
+| Column | Type |
+| --- | --- |
+| `fact` | VARCHAR |
+| `value` | DOUBLE |
+| `text` | VARCHAR |
+
+### `vw_home_story_points`
+
+One row per customer for the story map: zip code centre, the client location, distance, segment and status (Current, New, Previous).
+
+| Column | Type |
+| --- | --- |
+| `latitude` | DOUBLE |
+| `longitude` | DOUBLE |
+| `client_latitude` | DOUBLE |
+| `client_longitude` | DOUBLE |
+| `distance_miles` | DOUBLE |
+| `segment_name` | VARCHAR |
+| `customer_status` | VARCHAR |
+
