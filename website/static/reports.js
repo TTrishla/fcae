@@ -64,6 +64,12 @@
       el.innerHTML = `<div class="r-kpi">${esc(show(d.rows[0] ? d.rows[0][c.value] : null, c.format))}</div><p class="r-sub">${esc(c.subtitle)}</p>`;
     },
     table(el, c, d) { el.innerHTML = table(c.columns, d.rows, c); },
+    // A persona in words: rows of {persona_name, heading, body} in order; c.intro hides the name.
+    profile(el, c, d) {
+      const name = c.intro || !d.rows[0] ? "" : `<h3 style="margin:0 0 4px;color:${RED};font-size:21px">${esc(d.rows[0].persona_name)}</h3>`;
+      el.innerHTML = name + d.rows.map((r) => `<h4 style="margin:14px 0 3px;color:${DEEP};font-size:12px;letter-spacing:.05em;text-transform:uppercase">${esc(r.heading)}</h4>`
+        + `<p style="margin:0;font-size:16px;line-height:1.6;color:#16181D">${esc(r.body)}</p>`).join("");
+    },
     pivot(el, c, d) {
       const cols = c.col_order || [...new Set((d.totals || d.rows).map((r) => r[c.cols]))].sort();
       const order = (v) => (c.row_order.indexOf(v) < 0 ? 99 : c.row_order.indexOf(v));
@@ -119,6 +125,20 @@
       return echart(el, c, { legend: { top: 0 }, tooltip: { trigger: "axis", valueFormatter: (v) => show(v, c.format) },
         grid: { left: 8, right: 16, top: 40, bottom: 8, containLabel: true },
         xAxis: { type: "category", data: xs, axisLine: { lineStyle: { color: LINE } }, axisLabel: { color: "#16181D", interval: 0 } },
+        yAxis: { type: "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } },
+        series });
+    },
+    // Columns side by side: one colour per measure (c.values: [measure, label]), x in query order.
+    bars(el, c, d) {
+      const colours = [SCALE[4], SCALE[2], SCALE[1]];
+      const series = c.values.map(([m, label], i) => ({
+        name: label, type: "bar", barMaxWidth: 70, data: d.rows.map((r) => r[m]),
+        itemStyle: { color: colours[i % colours.length], borderRadius: [4, 4, 0, 0] },
+        label: { show: true, position: "top", formatter: (p) => show(p.value, c.format), color: "#16181D" },
+      }));
+      return echart(el, c, { legend: { top: 0 }, tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v) => show(v, c.format) },
+        grid: { left: 8, right: 16, top: 40, bottom: 8, containLabel: true },
+        xAxis: { type: "category", data: d.rows.map((r) => (c.upper === c.x ? String(r[c.x]).toUpperCase() : r[c.x])), axisLine: { lineStyle: { color: LINE } }, axisLabel: { color: "#16181D", interval: 0 } },
         yAxis: { type: "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } },
         series });
     },

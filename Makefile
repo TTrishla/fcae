@@ -2,7 +2,7 @@
 # Bronze, silver and gold run for clients with status: active in config/clients/.
 PY ?= .venv/bin/python
 
-.PHONY: setup data reference reference-market bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-summary superset-radius superset-industry superset-expansion superset-reports superset-embed superset website-setup website site site-preview up down test clean-data
+.PHONY: setup data reference reference-market bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-summary superset-radius superset-industry superset-expansion superset-growth superset-reports superset-embed superset website-setup website site site-preview up down test clean-data
 
 SUPERSET_DIR := reporting/superset
 SUPERSET_ENV := set -a && . ./.env && set +a && export SUPERSET_CONFIG_PATH=$$PWD/superset_config.py FLASK_APP=superset
@@ -71,7 +71,10 @@ superset-industry: ## build the four "Industry Analysis" dashboards (competitors
 superset-expansion: ## build the two "Expansion Blueprint" dashboards (goal and cities, 5-year path)
 	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python build_expansion.py
 
-superset-reports: superset-dashboard superset-summary superset-atlas superset-radius superset-industry superset-expansion ## build every website dashboard
+superset-growth: ## build the personas, cross-selling and partners dashboards
+	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python build_growth.py
+
+superset-reports: superset-dashboard superset-summary superset-atlas superset-radius superset-industry superset-expansion superset-growth ## build every website dashboard
 
 superset-embed: ## once: create the read-only "FCAE Embedded" role that website guest tokens use
 	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python setup_embed.py

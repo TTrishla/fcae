@@ -6,7 +6,7 @@ import json
 SILVER = "silver_fcae_foodhub.transactions"
 EXPECTED_COLUMNS = [
     "client_name", "client_location", "client_address", "client_latitude", "client_longitude",
-    "customer_id", "customer_name", "customer_segment", "address_1", "address_2", "zipcode", "city", "state",
+    "customer_id", "customer_name", "customer_segment", "customer_type", "address_1", "address_2", "zipcode", "city", "state",
     "analytic_address", "latitude", "longitude", "geocode_level", "invoice_number", "line_id", "invoice_date",
     "product_service_category", "product_service_sub_category", "revenue", "quantity",
 ]
@@ -76,6 +76,9 @@ def test_segments_and_geocoding(silver_run, db) -> None:
     b2b = db(f"SELECT count(*) FROM {SILVER} WHERE customer_segment = 'b2b'")[0][0]
     invoicing = db("SELECT count(*) FROM bronze_fcae_foodhub.transactions WHERE _source_system = 'invoicing'")[0][0]
     assert b2b == invoicing
+    types = {r[0]: r[1] for r in db(f"SELECT customer_segment, list(DISTINCT customer_type ORDER BY customer_type) "
+                                      f"FROM {SILVER} GROUP BY 1")}
+    assert types == {"b2b": ["food bank", "grocer", "restaurant", "school"], "b2c": ["household"]}
 
 
 def test_refunds_are_negative(silver_run, db) -> None:

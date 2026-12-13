@@ -1,5 +1,5 @@
 -- Bronze -> typed, trimmed rows. One row per bronze row; nothing dropped here.
--- Placeholders: {bronze_table}, {channel_case}
+-- Placeholders: {bronze_table}, {channel_case}, {customer_type}
 CREATE OR REPLACE TEMP VIEW staged AS
 SELECT
     b._source_file                                   AS source_file,
@@ -16,6 +16,7 @@ SELECT
     trim(b.customer_id)                              AS customer_id,
     trim(b.customer_name)                            AS customer_name,
     {channel_case}                                   AS customer_segment,
+    {customer_type}                                  AS customer_type,
     trim(b.client_location_id)                       AS client_location_id,
     trim(b.quantity)                                 AS quantity_text,
     TRY_CAST(trim(b.quantity) AS INTEGER)            AS quantity,

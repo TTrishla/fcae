@@ -31,6 +31,16 @@ reference:
     susb:      # Statistics of US Businesses 2022: firms and sales by business size, state and industry
       year: 2022
       url: https://www2.census.gov/programs-surveys/susb/tables/2022/us_state_6digitnaics_2022.txt
+    acs_profile:  # American Community Survey 2023 5-year: who lives in each zip code area (personas)
+      year: 2023
+      url: https://www2.census.gov/programs-surveys/acs/summary_file/2023/table-based-SF/data/5YRData/acsdt5y2023-{table}.dat
+      columns:   # name in gold: ACS table column (negative values are Census "not available" codes)
+        median_household_income: B19013_E001
+        median_home_value: B25077_E001
+        occupied_households: B25003_E001
+        owner_households: B25003_E002
+        median_age: B01002_E001
+        avg_household_size: B25010_E001
     figures: config/reference/industry_figures.yaml   # BLS spending and food hub survey figures (copied, dated)
 
 # Website "Check your data": the upload template and the instant checks (pipelines/check/upload.py).

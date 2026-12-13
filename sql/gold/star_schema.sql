@@ -93,6 +93,7 @@ WITH latest AS (
     SELECT customer_id,
            arg_max(customer_name, invoice_date)    AS customer_name,
            arg_max(customer_segment, invoice_date) AS customer_segment,
+           arg_max(customer_type, invoice_date)    AS customer_type,
            arg_max(analytic_address, invoice_date) AS address
     FROM {silver_table}
     GROUP BY customer_id
@@ -103,6 +104,9 @@ SELECT
     c.customer_id,
     c.customer_name,
     s.segment_key,
+    -- the client's own customer type (Grocer, Restaurant...), title case; NULL when the client has none
+    array_to_string(list_transform(string_split(c.customer_type, ' '), lambda w: upper(w[1]) || w[2:]), ' ')
+                                                      AS customer_type,
     l.location_key
 FROM latest AS c
 JOIN {gold}.dim_customer_segment AS s ON s.segment_name = c.customer_segment

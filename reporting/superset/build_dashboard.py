@@ -149,7 +149,7 @@ def query_context(spec: dict[str, Any], ds_id: int) -> str:
         "datasource": {"id": ds_id, "type": "table"}, "force": False, "result_format": "json", "result_type": "full",
         "form_data": spec["params"],
         "queries": [{"columns": q["columns"], "metrics": q["metrics"], "filters": filters,
-                     "orderby": q.get("orderby", []), "row_limit": 10000, "time_range": "No filter",
+                     "orderby": q.get("orderby", []), "row_limit": q.get("row_limit", 10000), "time_range": "No filter",
                      "extras": {"having": "", "where": ""}}]})
 
 
