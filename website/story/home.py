@@ -424,6 +424,16 @@ html{scroll-behavior:auto}header nav a.cur{color:#991B1B}header .skip{font-size:
 .steps{display:flex;gap:26px;font-size:15px;color:#344054}.steps b{color:#1D4ED8}.more{font-size:17px;font-weight:700;color:#1D4ED8;text-decoration:none}
 .note{position:fixed;right:16px;bottom:14px;z-index:20;cursor:pointer;font-family:inherit;background:#fff;color:#1E3A8A;border:1px solid #C9CED6;border-radius:999px;padding:8px 14px;font-size:13px;font-weight:700;box-shadow:0 4px 12px rgba(15,23,42,.12)}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media (max-width: 700px){
+header{gap:10px;padding:10px 12px}header .skip{display:none}header nav a{font-size:0;gap:0}header nav{min-width:0}
+.col i b{font-size:9px;top:-14px}.col em{font-size:11px}
+header .btn{min-height:34px!important;font-size:13px!important;padding:0 12px;white-space:nowrap}
+main{padding-top:52px}.scene{height:auto!important}.pin{position:relative;height:auto;padding:28px 5vw 36px;overflow:visible;gap:14px}
+.two{grid-template-columns:1fr;gap:18px}.map{max-height:none}.art{flex:none;height:auto;border-radius:14px}
+.nums{gap:22px}.acts{grid-template-columns:1fr 1fr}.col{width:auto;flex:1}.peer{flex-wrap:wrap}
+.steps{flex-direction:column;gap:8px}.badges{flex-wrap:wrap}.cue-truck{display:none}.pcard{min-width:0}.picon{width:64px}
+.ctabox{padding:12px 14px}.legend{position:static;margin-top:8px;flex-wrap:wrap}
+}
 @media (prefers-reduced-motion: reduce){.a{opacity:1!important;transform:none!important;transition:none}.pulse,.cue-truck{animation:none}}
 """
 
@@ -433,11 +443,12 @@ const chapters={s4:0,s5:1,s5b:1,s6:2,s7:3,s8:3};
 function fmt(v,el){const d=+el.dataset.dec;return el.dataset.pre+v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})+el.dataset.suf}
 function run(el){if(el.dataset.done)return;el.dataset.done=1;const to=+el.dataset.to,t0=performance.now(),dur=650;
  (function f(t){const k=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-k,3);el.textContent=fmt(to*e,el);if(k<1)requestAnimationFrame(f)})(t0)}
-function tick(){const vh=innerHeight;let cur=null;
+function tick(){const vh=innerHeight,narrow=innerWidth<=700;let cur=null;
  for(const s of scenes){const r=s.getBoundingClientRect();const span=Math.max(1,r.height-vh);let p=Math.min(1,Math.max(0,-r.top/span));
-  if(r.top>vh*.6)p=0; s.style.setProperty('--p',p.toFixed(4));
+  if(r.top>vh*.6)p=0; if(narrow)p=r.top<vh*.85?1:0; // small screens: a scene plays whole as it comes into view
+  s.style.setProperty('--p',p.toFixed(4));
   if(r.top<=vh*.5&&r.bottom>vh*.5)cur=s;
-  s.querySelectorAll('[data-at]').forEach(el=>{const on=p>=+el.dataset.at&&(el.dataset.off===undefined||p<+el.dataset.off)&&r.top<vh*.6;
+  s.querySelectorAll('[data-at]').forEach(el=>{const on=p>=+el.dataset.at&&(el.dataset.off===undefined||p<+el.dataset.off)&&r.top<vh*(narrow?.85:.6);
    el.classList.toggle('on',on);if(on)el.querySelectorAll('.count').forEach(run)});}
  const nav=[...document.querySelectorAll('header nav a')];nav.forEach(a=>a.classList.remove('cur'));
  const order=['s4','s5','s6','s7','s8'];
@@ -448,7 +459,7 @@ addEventListener('scroll',tick,{passive:true});addEventListener('resize',tick);
 const q=new URLSearchParams(location.search);if(q.get('y'))scrollTo(0,+q.get('y'));tick();
 // Autoplay: the story moves on its own; a visitor's own scroll pauses it.
 const btn=document.getElementById('play');let playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,y=scrollY,last=null,hold=performance.now()+1000;
-const SPEED=450; // pixels a second: about 43 seconds for the whole story
+const SPEED=380; // pixels a second: about 51 seconds for the whole story
 function setPlay(v){playing=v;btn.textContent=v?'❚❚ Pause':'▶ Play';if(v){y=scrollY;last=null;
   if(innerHeight+scrollY>=document.documentElement.scrollHeight-2){y=0;scrollTo(0,0)}}}
 function step(t){if(playing&&t>hold){if(last!==null){y+= SPEED*(t-last)/1000;scrollTo(0,y);

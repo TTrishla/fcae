@@ -61,7 +61,8 @@
   // Draw functions: (body element, chart settings, data entry {rows, totals}, cell) -> optional cleanup.
   const DRAW = {
     kpi(el, c, d) {
-      el.innerHTML = `<div class="r-kpi">${esc(show(d.rows[0] ? d.rows[0][c.value] : null, c.format))}</div><p class="r-sub">${esc(c.subtitle)}</p>`;
+      const v = d.rows[0] ? d.rows[0][c.value] : null;
+      el.innerHTML = `<div class="r-kpi">${esc(show(v == null && c.zero ? 0 : v, c.format))}</div><p class="r-sub">${esc(c.subtitle)}</p>`;
     },
     table(el, c, d) { el.innerHTML = table(c.columns, d.rows, c); },
     // A persona in words: rows of {persona_name, heading, body} in order; c.intro hides the name.
@@ -299,6 +300,7 @@
         } else {
           const card = document.createElement("div");
           card.className = "r-card";
+          card.dataset.key = c.key;
           if (c.title) card.innerHTML = `<h4>${esc(c.title)}</h4>`;
           const body = document.createElement("div");
           card.appendChild(body);

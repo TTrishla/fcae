@@ -12,12 +12,13 @@ Usage (Superset and Cube running): make superset-industry   (or: python build_in
 """
 from __future__ import annotations
 
+import json
 import sys
 from typing import Any, Callable
 
 from build_atlas_geography import column, map_params, rings_viewport
 from build_dashboard import (Superset, dataset_ids, grid_positions, heading, markdown, metric, native_filter,
-                             publish, where)
+                             publish, query_context, where)
 
 BLUE = "#1D4ED8"
 Spec = dict[str, Any]
@@ -92,6 +93,12 @@ def table(key: str, title: str, dataset: str, cols: list[tuple[str, str]], measu
                                              "targetValue": value}]
     return {"key": key, "title": title, "dataset": dataset, "viz": "table", "params": params,
             "query": {"columns": groupby, "metrics": metrics, "filters": f, "orderby": [[o, not descending]]}}
+
+
+def tilted(spec: Spec, degrees: int = 30) -> Spec:
+    """Tilt the x labels: Superset hides a label that would overlap its neighbour (e.g. "Remarkable")."""
+    spec["params"]["xAxisLabelRotation"] = degrees
+    return spec
 
 
 def finish(specs: list[Spec], ds: dict[str, int]) -> list[Spec]:
@@ -277,6 +284,22 @@ def share(api: Superset) -> str:
 
 # ---------- 5d. Penetration and benchmark
 
+LEVEL_BLUES = ["#DBEAFE", "#BFDBFE", "#93C5FD", "#60A5FA", "#3B82F6", "#1D4ED8", "#1E3A8A"]  # light = low level
+LEVEL_GREYS = {"No target market": "#E5E7EB", "Excluded: no customers": "#CBD0D8",
+               "Excluded: unusually high": "#6B7280"}
+
+
+def level_colours(api: Superset, ds_id: int) -> dict[str, str]:
+    """One fixed colour per benchmark level on the map, light (below the lowest level) to dark (the highest).
+    The level names and order come from Cube (the client config), read when the dashboard is built."""
+    q = {"columns": ["level"], "metrics": [metric("MEASURE(level_order_min)", "o")], "filters": []}
+    rows = api.post("/api/v1/chart/data", json.loads(query_context(
+        {"params": {"viz_type": "table", "datasource": f"{ds_id}__table"}, "query": q}, ds_id)))["result"][0]["data"]
+    levels = [r["level"] for r in sorted(rows, key=lambda r: -r["o"])]  # order 1 = the highest level
+    blues = LEVEL_BLUES[-len(levels) - 1:]
+    return {**LEVEL_GREYS, f"Below {levels[0]}": blues[0], **dict(zip(levels, blues[1:]))}
+
+
 def penetration(api: Superset) -> str:
     title, slug = "Industry Analysis: penetration and benchmark", "industry-penetration"
     ds = dataset_ids(api, ["penetration_zip", "benchmark_level", "penetration_band", "potential_zip"])
@@ -308,9 +331,9 @@ def penetration(api: Superset) -> str:
                            "verbose_name": m["label"]} for m in (customers, market, pen))]},
          "query": {"columns": ["longitude", "latitude", "zip_label", "level_reached"],
                    "metrics": [customers, market, pen], "filters": []}},
-        columns_chart("levels", "Benchmark levels", "benchmark_level", "level_label",
-                      [("penetration_pct", "Penetration a zip code must reach %")], ",.3f",
-                      order="level_order_min", ascending=False),
+        tilted(columns_chart("levels", "Benchmark levels", "benchmark_level", "level_label",
+                             [("penetration_pct", "Penetration a zip code must reach %")], ",.3f",
+                             order="level_order_min", ascending=False)),
         columns_chart("groups", "How the zip codes are used", "penetration_zip", "zip_group_label",
                       [("zip_codes", "Zip codes")], ",.0f", order="zip_group_order_min"),
         line_chart("bands", "Penetration by distance band", "penetration_band", "band_label",
@@ -364,7 +387,8 @@ def penetration(api: Superset) -> str:
             "extraFormData": {"filters": [{"col": "segment_name", "op": "IN", "val": ["b2b"]}]}, "ownState": {}}
         segment["scope"]["excluded"] = [charts[k] for k in ("b2b", "b2c", "zips", "zips_all")]
         return [segment]
-    return publish(api, title, slug, finish(specs, ds), rows_layout(title, rows), filters)
+    return publish(api, title, slug, finish(specs, ds), rows_layout(title, rows), filters,
+                   {"label_colors": level_colours(api, ds["benchmark_level"])})
 
 
 PAGES = {"competitors": competitors, "standard": standard, "share": share, "penetration": penetration}

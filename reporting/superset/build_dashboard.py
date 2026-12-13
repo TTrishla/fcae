@@ -25,11 +25,22 @@ WEBSITE_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]  # pages al
 RED = "#991B1B"  # headers
 YEAR_COLOURS = {"Year 1": "#A9CBF5", "Year 2": "#0EA5E9", "Year 3": "#1D4ED8"}
 LABEL_COLOURS = {**YEAR_COLOURS, "Revenue": "#1D4ED8", "Customers buying (CD %)": "#60A5FA"}
+# Every dashboard: big numbers at one readable size. Superset sizes them by the space left under the title,
+# so a title on two lines made them tiny.
+DASHBOARD_CSS = """
+.big_number_total .header-line { font-size: 40px !important; line-height: 1.15 !important; }
+.big_number_total .subheader-line { font-size: 14px !important; line-height: 1.3 !important; }
+"""
 
 
 def metric(sql: str, label: str) -> dict[str, Any]:
     """A Cube measure as a Superset custom-SQL metric (Cube computes it; Superset only displays it)."""
     return {"expressionType": "SQL", "sqlExpression": sql, "label": label, "optionName": f"metric_{uuid.uuid4().hex[:8]}"}
+
+
+def label_column(col: str, label: str) -> dict[str, Any]:
+    """A column shown under a plain name (Superset otherwise shows e.g. analysis_year_label)."""
+    return {"label": label, "sqlExpression": col, "expressionType": "SQL"}
 
 
 def where(col: str, op: str, value: Any) -> dict[str, Any]:
@@ -92,6 +103,7 @@ def chart_specs(ds: dict[str, int]) -> list[dict[str, Any]]:
     """Each chart: key, title, dataset, viz type, form data, and the query used to check it returns data."""
     specs: list[dict[str, Any]] = []
     revenue = metric("MEASURE(revenue)", "Revenue")
+    revenue_or_zero = metric("COALESCE(MEASURE(revenue), 0)", "Revenue")  # e.g. no repeat revenue in Year 1: $0
     for kind, label in [("total", "Total revenue"), ("repeat", "Repeat revenue"), ("new", "New revenue")]:
         for year in YEAR_COLOURS:
             filters = [where("analysis_year_label", "==", year)]
@@ -99,9 +111,9 @@ def chart_specs(ds: dict[str, int]) -> list[dict[str, Any]]:
                 filters.append(where("customer_type", "==", kind.capitalize()))
             specs.append({"key": f"{kind}_{year[-1]}", "title": f"{label} · {year}", "dataset": "customer_year",
                           "viz": "big_number_total",
-                          "params": {"metric": revenue, "adhoc_filters": filters, "subheader": year,
+                          "params": {"metric": revenue_or_zero, "adhoc_filters": filters, "subheader": year,
                                      "y_axis_format": "$,.0f", "header_font_size": 0.3, "subheader_font_size": 0.15},
-                          "query": {"columns": [], "metrics": [revenue], "filters": filters}})
+                          "query": {"columns": [], "metrics": [revenue_or_zero], "filters": filters}})
     x_axis = {"label": "month_in_year_date", "sqlExpression": "month_in_year_date", "expressionType": "SQL",
               "columnType": "BASE_AXIS", "timeGrain": "P1M"}
     specs.append({"key": "mom", "title": "Revenue by month, Year 1 to Year 3", "dataset": "sales",
@@ -121,7 +133,8 @@ def chart_specs(ds: dict[str, int]) -> list[dict[str, Any]]:
         specs.append({"key": key, "title": f"{label} by category · last 12 months", "dataset": "sales",
                       "viz": "echarts_timeseries_bar",
                       "params": {"x_axis": "category", "metrics": [m], "groupby": [], "adhoc_filters": last_12,
-                                 "orientation": "horizontal", "x_axis_sort": label, "x_axis_sort_asc": True,
+                                 "orientation": "vertical", "x_axis_sort": label, "x_axis_sort_asc": False,
+                                 "xAxisLabelRotation": 30,  # otherwise Superset hides labels that would touch
                                  "row_limit": 100, "show_value": True, "show_legend": False,
                                  "y_axis_format": "$,.0f" if key.endswith("revenue") else ",.0f",
                                  "color_scheme": "fcae_blues"},
@@ -129,7 +142,8 @@ def chart_specs(ds: dict[str, int]) -> list[dict[str, Any]]:
     customers = metric("MEASURE(customer_years)", "Customers")
     specs.append({"key": "pattern", "title": "Customers by buying pattern and year", "dataset": "purchase_frequency",
                   "viz": "pivot_table_v2",
-                  "params": {"groupbyRows": ["purchase_pattern"], "groupbyColumns": ["analysis_year_label"],
+                  "params": {"groupbyRows": [label_column("purchase_pattern", "Buying pattern")],
+                             "groupbyColumns": [label_column("analysis_year_label", "Year")],
                              "metrics": [customers], "metricsLayout": "COLUMNS", "aggregateFunction": "Sum",
                              "colTotals": True, "rowTotals": False, "valueFormat": ",.0f", "adhoc_filters": [],
                              "row_limit": 1000,
@@ -171,7 +185,7 @@ def layout(charts: dict[str, int], titles: dict[str, str]) -> dict[str, Any]:
     for kind, label, note in [("total", "Total revenue", ""),
                               ("repeat", "Repeat revenue", "Customers who bought in an earlier year"),
                               ("new", "New revenue", "Customers whose first purchase was that year")]:
-        rows.append([markdown(heading(label, note), 3, 16)] + [chart(f"{kind}_{n}", 3, 16) for n in "123"])
+        rows.append([markdown(heading(label, note), 3, 21)] + [chart(f"{kind}_{n}", 3, 21) for n in "123"])
     rows.append([markdown(heading("How the business is doing, month by month",
                                   "Net revenue per month; each year = 12 months ending on the latest date"), 12, 9)])
     rows.append([chart("mom", 12, 60)])
@@ -234,7 +248,7 @@ def build() -> str:
             "query_context": query_context(spec, ds_id), "dashboards": [dash_id]})["id"]
         titles[spec["key"]] = spec["title"]
     positions = layout(charts, titles)  # Superset links the charts listed in "positions" to the dashboard
-    api.put(f"/api/v1/dashboard/{dash_id}", {"position_json": json.dumps(positions),
+    api.put(f"/api/v1/dashboard/{dash_id}", {"position_json": json.dumps(positions), "css": DASHBOARD_CSS,
                                              "json_metadata": json.dumps({**metadata, "positions": positions})})
 
     api.post(f"/api/v1/dashboard/{dash_id}/embedded", {"allowed_domains": WEBSITE_ORIGINS})  # for the website
@@ -275,7 +289,7 @@ def publish(api: Superset, title: str, slug: str, specs: list[dict[str, Any]],
     meta = {"color_scheme": "fcae_blues", "refresh_frequency": 0, "cross_filters_enabled": False,
             "native_filter_configuration": filters_fn(charts), **(metadata or {})}
     positions = layout_fn(charts, titles)
-    api.put(f"/api/v1/dashboard/{dash_id}", {"position_json": json.dumps(positions),
+    api.put(f"/api/v1/dashboard/{dash_id}", {"position_json": json.dumps(positions), "css": DASHBOARD_CSS,
                                              "json_metadata": json.dumps({**meta, "positions": positions})})
     api.post(f"/api/v1/dashboard/{dash_id}/embedded", {"allowed_domains": WEBSITE_ORIGINS})
     failed = []
