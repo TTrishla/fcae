@@ -77,3 +77,60 @@ atlas:
   distance_bands:
     coverage_target: 0.85
     edges_miles: [1, 2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500]
+
+# Industry Analysis (approved on the strategy approval form, 2026-12-12). Public data only:
+# Census business and household counts per zip code, Economic Census, Statistics of US Businesses, BLS spending.
+market:
+  radius_miles: 30          # zip codes whose centre is within this distance of a client location
+  zbp_year: 2023            # latest ZIP Code Business Patterns year for counts; growth from the previous year
+  target_market:            # who counts as a potential customer, per segment
+    b2b:                    # businesses per zip code (ZIP Code Business Patterns)
+      - {type: Grocery stores, naics: "445110", official_name: "Supermarkets and Other Grocery Retailers (except Convenience Retailers)"}
+      - {type: Restaurants, naics: "722511", official_name: Full-Service Restaurants}
+      - {type: Restaurants, naics: "722513", official_name: Limited-Service Restaurants}
+      - {type: Private schools, naics: "611110", official_name: Elementary and Secondary Schools}
+    b2c:                    # households per zip code area (ACS table B19001)
+      - {type: "Households earning $75K+", acs_columns: [B19001_E013, B19001_E014, B19001_E015, B19001_E016, B19001_E017],
+         official_name: "Household Income in the Past 12 Months: $75,000 and over"}
+  benchmark:                # levels = percentiles of penetration over zip codes with customers (approved rule)
+    outlier_iqr: 1.5        # zip codes above Q3 + 1.5 x IQR are excluded from the benchmark
+    levels:
+      - {level: Remarkable, percentile: 0.9}
+      - {level: Excellent, percentile: 0.8}
+      - {level: Great, percentile: 0.7}
+      - {level: Good, percentile: 0.6}
+      - {level: Average, percentile: 0.5}
+      - {level: Poor, percentile: 0.4}
+  competitors:
+    zbp_naics: "4244"       # Grocery and Related Product Merchant Wholesalers (zip code counts are only complete at 4 digits)
+    zbp_years: [2019, 2022, 2023]
+    closest_naics: "424480" # Fresh Fruit and Vegetable Merchant Wholesalers: the client's own industry
+    types:                  # competitor types compared in the metro area (Economic Census), official NAICS titles
+      - {naics: "424480", official_name: Fresh Fruit and Vegetable Merchant Wholesalers}
+      - {naics: "424410", official_name: General Line Grocery Merchant Wholesalers}
+      - {naics: "424490", official_name: Other Grocery and Related Products Merchant Wholesalers}
+      - {naics: "4244", official_name: Grocery and Related Product Merchant Wholesalers}
+    metro: {name: Cleveland metro area, geo_id: 310M700US17410, counties: "Cuyahoga, Geauga, Lake, Lorain and Medina counties"}
+    state: {name: Ohio, code: "39"}
+    # Industry standard from Statistics of US Businesses (state, closest_naics) by employee size class
+    size_classes:
+      - {code: "02", label: "Small produce wholesaler (fewer than 5 staff)"}
+      - {code: "03", label: "Produce wholesaler (5 to 9 staff)"}
+  share_scenarios_pct: [0.05, 0.5, 1.0]   # what-if shares of the produce market, besides today and the food hub median
+
+# Expansion Blueprint (wireframe approved 2026-12-12): reach the goal from new cities.
+expansion:
+  goal_revenue: 10000000    # total revenue over the years below
+  years: 5
+  coverage_miles: [15, 20, 30, 40, 50]
+  compare_at: {miles: 30, level: Remarkable}   # how the candidate cities are compared
+  recommended: {miles: 40, level: Great}
+  cities:                   # candidate cities: centre = a downtown zip code
+    - {city: Chicago IL, center_zip: "60602", chosen: true}
+    - {city: Detroit MI, center_zip: "48226", chosen: true}
+    - {city: Cincinnati OH, center_zip: "45202"}
+    - {city: Pittsburgh PA, center_zip: "15222"}
+    - {city: Indianapolis IN, center_zip: "46204"}
+    - {city: Columbus OH, center_zip: "43215"}
+    - {city: Buffalo NY, center_zip: "14202"}
+    - {city: Toledo OH, center_zip: "43604"}

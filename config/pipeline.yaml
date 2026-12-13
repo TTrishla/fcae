@@ -12,6 +12,26 @@ reference:
     # US Census Gazetteer, ZCTA internal points (public domain).
     url: https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_zcta_national.zip
     file: 2024_Gaz_zcta_national.txt
+  # Industry Analysis and Expansion Blueprint (pipelines/reference/market.py, make reference-market).
+  # US Census public files, downloaded once and cut down to the zip codes and industries the clients use
+  # (data/reference/market/*.parquet). Figures no script can download are in market.figures.
+  market:
+    dir: market
+    zbp:       # ZIP Code Business Patterns: businesses per zip code and industry (NAICS), by year
+      years: [2019, 2022, 2023]
+      url: https://www2.census.gov/programs-surveys/cbp/datasets/{year}/zbp{yy}detail.zip
+      file: zbp{yy}detail.txt
+    acs_income:  # American Community Survey 2023 5-year, table B19001: households by income, per zip code area
+      year: 2023
+      url: https://www2.census.gov/programs-surveys/acs/summary_file/2023/table-based-SF/data/5YRData/acsdt5y2023-b19001.dat
+    economic_census:  # 2022 Economic Census, wholesale trade: businesses, sales and employees by area and industry
+      year: 2022
+      url: https://www2.census.gov/programs-surveys/economic-census/data/2022/sector42/EC2242BASIC.zip
+      file: EC2242BASIC.dat
+    susb:      # Statistics of US Businesses 2022: firms and sales by business size, state and industry
+      year: 2022
+      url: https://www2.census.gov/programs-surveys/susb/tables/2022/us_state_6digitnaics_2022.txt
+    figures: config/reference/industry_figures.yaml   # BLS spending and food hub survey figures (copied, dated)
 
 # Website "Check your data": the upload template and the instant checks (pipelines/check/upload.py).
 upload_check:
