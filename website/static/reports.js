@@ -12,7 +12,11 @@
   const FORMATS = {
     money: (v) => Number(v).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }),
     int: (v) => num(v, 0), d1: (v) => num(v, 1), d2: (v) => num(v, 2), pct: (v) => num(v, 0) + "%",
+    p2: (v) => num(v, 2) + "%", p3: (v) => num(v, 3) + "%", p4: (v) => num(v, 4) + "%",
+    spct: (v) => (Number(v) > 0 ? "+" : "") + num(v, 0) + "%", sp1: (v) => (Number(v) > 0 ? "+" : "") + num(v, 1) + "%",
+    mm: (v) => "$" + num(Number(v) / 1e6, 2) + "M",
   };
+  const DASHED = ["#991B1B", "#5B6270"];  // reference lines (benchmark, goal): dashed, not blue
   const show = (v, fmt) => (v === null || v === undefined || v === "" ? "–" : (FORMATS[fmt] || String)(v));
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -61,7 +65,7 @@
     },
     table(el, c, d) { el.innerHTML = table(c.columns, d.rows, c); },
     pivot(el, c, d) {
-      const cols = [...new Set(d.totals.map((r) => r[c.cols]))].sort();
+      const cols = c.col_order || [...new Set((d.totals || d.rows).map((r) => r[c.cols]))].sort();
       const order = (v) => (c.row_order.indexOf(v) < 0 ? 99 : c.row_order.indexOf(v));
       const names = [...new Set(d.rows.map((r) => r[c.rows]))].sort((a, b) => order(a) - order(b) || String(a).localeCompare(b));
       const cell = Object.fromEntries(d.rows.map((r) => [r[c.rows] + "|" + r[c.cols], r[c.value]]));
@@ -74,6 +78,10 @@
       const head = `<th scope="col">${esc(c.rows_label)}</th>` + cols.map((y) => `<th class="num" scope="col">${esc(y)}</th>`).join("");
       const body = names.map((n) => `<tr><th scope="row" style="font-weight:600;color:#16181D;border-bottom:1px solid ${LINE}">${esc(n)}</th>` +
         cols.map((y) => { const v = cell[n + "|" + y]; return `<td class="num" style="${v == null ? "" : shade(v)}">${esc(show(v ?? 0, c.format))}</td>`; }).join("") + "</tr>").join("");
+      if (!d.totals) {
+        el.innerHTML = `<div class="r-table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+        return;
+      }
       const total = Object.fromEntries(d.totals.map((r) => [r[c.cols], r[c.value]]));
       const foot = `<tr><th scope="row" style="border-top:2px solid ${LINE}">Total</th>` + cols.map((y) => `<td class="num" style="font-weight:700;border-top:2px solid ${LINE}">${esc(show(total[y], c.format))}</td>`).join("") + "</tr>";
       el.innerHTML = `<div class="r-table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div>`;
@@ -99,23 +107,69 @@
         series: [{ type: "bar", data: rows.map((r) => r[c.value]), itemStyle: { color: BLUE, borderRadius: [0, 4, 4, 0] },
                    label: { show: true, position: "right", formatter: (p) => show(p.value, c.format), color: "#16181D" } }] });
     },
+    // Several measures over categories in query order (c.values: [[measure, label]]); every series after
+    // the first is a dashed reference line (for example the average benchmark or the goal).
+    lines(el, c, d) {
+      const xs = d.rows.map((r) => r[c.x]);
+      const series = c.values.map(([m, label], i) => ({
+        name: label, type: "line", symbolSize: i ? 0 : 7, data: d.rows.map((r) => r[m]),
+        lineStyle: { width: 2.5, type: i ? "dashed" : "solid" }, itemStyle: { color: i ? DASHED[(i - 1) % DASHED.length] : BLUE },
+        label: { show: !i, position: "top", formatter: (p) => show(p.value, c.format), color: "#16181D" },
+      }));
+      return echart(el, c, { legend: { top: 0 }, tooltip: { trigger: "axis", valueFormatter: (v) => show(v, c.format) },
+        grid: { left: 8, right: 16, top: 40, bottom: 8, containLabel: true },
+        xAxis: { type: "category", data: xs, axisLine: { lineStyle: { color: LINE } }, axisLabel: { color: "#16181D", interval: 0 } },
+        yAxis: { type: "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } },
+        series });
+    },
+    // Stacked columns: one stack per x (query order), one colour per series value.
+    stack(el, c, d) {
+      const xs = [...new Set(d.rows.map((r) => r[c.x]))];
+      const names = [...new Set(d.rows.map((r) => r[c.series]))];
+      const colours = [BLUE, "#60A5FA", "#0EA5E9", "#A9CBF5"];
+      const series = names.map((n, i) => ({
+        name: n, type: "bar", stack: "all", barMaxWidth: 90, itemStyle: { color: colours[i % colours.length] },
+        data: xs.map((x) => { const r = d.rows.find((y) => y[c.x] === x && y[c.series] === n); return r ? r[c.value] : null; }),
+        label: { show: true, formatter: (p) => show(p.value, c.format), color: i ? "#16181D" : "#fff" },
+      }));
+      return echart(el, c, { legend: { top: 0 }, tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v) => show(v, c.format) },
+        grid: { left: 8, right: 16, top: 40, bottom: 8, containLabel: true },
+        xAxis: { type: "category", data: xs, axisLabel: { color: "#16181D", interval: 0 }, axisLine: { lineStyle: { color: LINE } } },
+        yAxis: { type: "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } },
+        series });
+    },
     vbar(el, c, d) {
       return echart(el, c, { tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v) => show(v, c.format) },
         grid: { left: 8, right: 16, top: 28, bottom: 8, containLabel: true },
-        xAxis: { type: "category", data: d.rows.map((r) => r[c.x]), axisLabel: { color: "#16181D" }, axisLine: { lineStyle: { color: LINE } } },
+        xAxis: { type: "category", data: d.rows.map((r) => r[c.x]), axisLabel: { color: "#16181D", interval: 0, width: Math.max(60, (el.clientWidth || 600) / Math.max(1, d.rows.length) - 8), overflow: "break" }, axisLine: { lineStyle: { color: LINE } } },
         yAxis: { type: "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } },
         series: [{ type: "bar", barMaxWidth: 90, data: d.rows.map((r) => r[c.value]), itemStyle: { color: BLUE, borderRadius: [4, 4, 0, 0] },
                    label: { show: true, position: "top", formatter: (p) => show(p.value, c.format), color: "#16181D" } }] });
     },
-    pins(el, c, d) {
+    // One pin per row. Optional: c.shade (a measure: darker = more), c.colour_by (a category with c.colours),
+    // c.label (the column for the tooltip title; default zip code, city and state).
+    pins(el, c, d, cell) {
       const map = leaflet(el, c);
       const points = d.rows.filter((r) => r.latitude != null && r.longitude != null);
+      const top = Math.max(1, ...points.map((r) => Number(r[c.shade]) || 0));
+      const fill = (r) => {
+        if (c.colour_by) return (c.colours || {})[r[c.colour_by]] || "#C9CED6";
+        if (c.shade) return SCALE[Math.min(SCALE.length - 1, Math.floor(((Number(r[c.shade]) || 0) / top) * SCALE.length))];
+        return BLUE;
+      };
+      const title = (r) => (c.label ? `<strong>${esc(r[c.label])}</strong>` : `<strong>${esc(r.zip_code)}</strong> · ${esc(r.city)}, ${esc(r.state)}`)
+        + (c.colour_by ? `<br>${esc(r[c.colour_by])}` : "");
       const layer = L.featureGroup(points.map((r) => L.circleMarker([Number(r.latitude), Number(r.longitude)], {
-        radius: 8, color: "#fff", weight: 1.5, fillColor: BLUE, fillOpacity: 0.9,
-      }).bindTooltip(`<strong>${esc(r.zip_code)}</strong> · ${esc(r.city)}, ${esc(r.state)}<br>` +
+        radius: 8, color: "#fff", weight: 1.5, fillColor: fill(r), fillOpacity: 0.9,
+      }).bindTooltip(title(r) + "<br>" +
         c.measures.map(([m, label, fmt]) => `${esc(label)}: <strong>${esc(show(r[m], fmt))}</strong>`).join("<br>")))).addTo(map);
       if (points.length) fit(map, layer, { padding: [30, 30], maxZoom: 12 });
-      return () => map.remove();
+      if (!c.colour_by || !cell) return () => map.remove();
+      const legend = document.createElement("div");
+      legend.className = "r-legend";
+      legend.innerHTML = Object.entries(c.colours).map(([k, col]) => `<span><i style="background:${col}"></i>${esc(k)}</span>`).join("");
+      cell.appendChild(legend);
+      return () => { map.remove(); legend.remove(); };
     },
     rings(el, c, d, cell) {
       const map = leaflet(el, c);
@@ -221,7 +275,7 @@
         cell.className = "r-cell";
         cell.style.gridColumn = `span ${c.width || 12}`;
         if (c.type === "text") {
-          cell.innerHTML = `<div class="r-text"><h3>${esc(c.title)}</h3>${c.note ? `<p>${esc(c.note)}</p>` : ""}</div>`;
+          cell.innerHTML = `<div class="r-text">${c.title ? `<h3>${esc(c.title)}</h3>` : ""}${c.note ? `<p>${esc(c.note)}</p>` : ""}</div>`;
         } else {
           const card = document.createElement("div");
           card.className = "r-card";

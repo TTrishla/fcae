@@ -224,7 +224,8 @@ markets AS (
     SELECT client_name, 'b2c', 11, 'All food bought for home', food_at_home, false FROM households
 )
 SELECT m.client_name, m.segment_name, m.market_order, m.market, m.market_dollars, m.is_main,
-       r.revenue AS your_revenue, 100.0 * r.revenue / nullif(m.market_dollars, 0) AS share_pct
+       r.revenue AS your_revenue, 100.0 * r.revenue / nullif(m.market_dollars, 0) AS share_pct,
+       m.market_dollars / 1000 AS value_per_tenth_pct
 FROM markets m JOIN rev r USING (client_name, segment_name);
 
 -- What each share of the main B2B market (fresh produce wholesale) is worth a year.
@@ -244,12 +245,19 @@ SELECT m.client_name, 50, 'Median food hub', 100.0 * md.revenue / m.market_dolla
 CREATE OR REPLACE VIEW {gold}.vw_expansion_city AS
 WITH coverage AS (SELECT CAST(miles AS DOUBLE) AS miles FROM (VALUES {coverage_values}) AS c(miles)),
 zips AS (
-    SELECT a.area_name AS city, a.area_order, a.chosen, c.miles, a.zip_code
+    SELECT a.area_name AS city, a.area_order, a.chosen, false AS is_today, c.miles, a.zip_code
     FROM {gold}.fact_market_area_zip a JOIN coverage c ON a.distance_miles <= c.miles
     WHERE a.area_type = 'Expansion city'
+    UNION ALL
+    -- today's area, for comparison: only at coverages inside the client's own radius
+    SELECT cl.location_name || ' (today)', 0, false, true, c.miles, a.zip_code
+    FROM {gold}.fact_market_area_zip a
+    JOIN {gold}.dim_client_location cl USING (client_location_key)
+    JOIN coverage c ON a.distance_miles <= c.miles AND c.miles <= {radius_miles}
+    WHERE a.area_type = 'Client location'
 ),
 counts AS (
-    SELECT z.city, z.area_order, z.chosen, z.miles,
+    SELECT z.city, z.area_order, z.chosen, z.is_today, z.miles,
            sum(t.count) FILTER (WHERE ta.segment_name = 'b2b' AND t.year = {zbp_year}) AS businesses,
            sum(t.count) FILTER (WHERE ta.segment_name = 'b2b' AND t.year = {prev_year}) AS businesses_previous,
            sum(t.count) FILTER (WHERE ta.segment_name = 'b2c') AS households
@@ -279,7 +287,7 @@ yearly AS (
     FROM counts c CROSS JOIN levels l CROSS JOIN rpc r
 )
 SELECT (SELECT any_value(client_name) FROM {gold}.dim_client_location) AS client_name,
-       city, area_order, coalesce(chosen, false) AS chosen, miles, CAST(miles AS INTEGER) || ' miles' AS coverage,
+       city, area_order, coalesce(chosen, false) AS chosen, is_today, miles, CAST(miles AS INTEGER) || ' miles' AS coverage,
        level_order, level, businesses, households, 100 * growth_rate AS growth_pct,
        b2b_customers_needed, b2c_customers_needed, year1_b2b, year1_b2c, year1_b2b + year1_b2c AS year1_revenue,
        (year1_b2b + year1_b2c) * (CASE WHEN growth_rate = 0 THEN {years}
@@ -296,9 +304,11 @@ rows AS (
     SELECT c.client_name, c.city, c.area_order, y.plan_year, 'Year ' || y.plan_year AS year_label,
            c.year1_revenue * power(1 + c.growth_pct / 100, y.plan_year - 1) AS revenue
     FROM chosen c CROSS JOIN years y
-)
-SELECT r.*,
+),
+path AS (SELECT r.*,
        sum(r.revenue) OVER (PARTITION BY r.plan_year) AS year_revenue_all_cities,
        sum(r.revenue) OVER (ORDER BY r.plan_year RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_total,
        CAST({goal} AS DOUBLE) AS goal_revenue
-FROM rows r;
+FROM rows r)
+SELECT p.*, (SELECT min(p2.plan_year) FROM path p2 WHERE p2.running_total >= p2.goal_revenue) AS goal_reached_year
+FROM path p;

@@ -14,6 +14,7 @@ Usage: python -m pipelines.reference.market [--force]
 from __future__ import annotations
 
 import argparse
+import json
 import tempfile
 import urllib.request
 import zipfile
@@ -146,12 +147,18 @@ def ensure_market_data(settings: Settings, force: bool = False) -> list[Path]:
              ("acs_income", lambda con, w: build_acs(settings, con, w)),
              ("economic_census", lambda con, w: build_economic_census(settings, con, w, naics["types"])),
              ("susb", lambda con, w: build_susb(settings, con, w, naics["types"]))]
+    wanted = {"zbp": naics["zbp"], "acs_income": [], "economic_census": naics["types"], "susb": naics["types"]}
     con = duckdb.connect()
     for name, step in steps:
-        if force or not market_file(settings, name).exists():
+        path = market_file(settings, name)
+        built_for = path.with_suffix(".naics.json")  # the industry codes the file was cut down to
+        codes = sorted(set(wanted[name]))
+        stale = not built_for.exists() or json.loads(built_for.read_text()) != codes
+        if force or not path.exists() or stale:
             with tempfile.TemporaryDirectory() as tmp:
                 print(f"  downloading {name}")
                 step(con, Path(tmp))
+            built_for.write_text(json.dumps(codes))
     return [market_file(settings, name) for name, _ in steps]
 
 

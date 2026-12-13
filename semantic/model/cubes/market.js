@@ -25,6 +25,17 @@ cube(`penetration_zip`, {
       type: `count`, title: `Zip codes`,
       meta: { dax: `COUNTROWS ( penetration_zip )` },
     },
+    distance_miles_max: max(`penetration_zip`, `distance_miles`, { title: `Miles` }),
+    zip_group_order_min: { type: `min`, sql: `zip_group_order`, title: `Group order`, meta: { dax: `MIN ( penetration_zip[zip_group_order] )` } },
+    zips_in_area: {
+      type: `count_distinct`, sql: `zip_code`, title: `Zip codes in the area`,
+      meta: { dax: `DISTINCTCOUNT ( penetration_zip[zip_code] )` },
+    },
+    zips_with_customers: {
+      type: `count_distinct`, sql: `zip_code`, title: `Zip codes with customers`,
+      filters: [{ sql: `${CUBE}.customers > 0` }],
+      meta: { dax: `CALCULATE ( DISTINCTCOUNT ( penetration_zip[zip_code] ), penetration_zip[customers] > 0 )` },
+    },
     penetration_pct: {
       type: `number`, sql: `100.0 * ${CUBE.customers} / NULLIF(${CUBE.target_market}, 0)`, title: `Penetration %`,
       meta: { dax: `DIVIDE ( 100 * [Customers], [Target market] )` },
@@ -44,6 +55,7 @@ cube(`penetration_zip`, {
     band_order: { sql: `band_order`, type: `number` },
     band_label: { sql: `band_label`, type: `string` },
     zip_group: { sql: `zip_group`, type: `string` },
+    zip_group_label: { sql: `replace(zip_group, ': ', ':' || chr(10))`, type: `string`, description: `Group on two lines.` },
     zip_group_order: { sql: `zip_group_order`, type: `number` },
     level_reached: { sql: `level_reached`, type: `string` },
     zip_penetration_pct: { sql: `penetration_pct`, type: `number`, title: `Zip code penetration %` },
@@ -64,7 +76,8 @@ cube(`benchmark_level`, {
     segment_name: { sql: `segment_name`, type: `string` },
     level: { sql: `level`, type: `string` },
     level_order: { sql: `level_order`, type: `number` },
-    level_label: { sql: `level || ' · ' || CAST(CAST(percentile_rank AS INTEGER) AS VARCHAR) || 'th'`, type: `string` },
+    level_label: { sql: `level || chr(10) || CAST(CAST(percentile_rank AS INTEGER) AS VARCHAR) || 'th'`, type: `string`,
+      description: `Level over its percentile, on two lines (fits under narrow columns).` },
   },
 });
 
@@ -119,7 +132,10 @@ cube(`potential_zip`, {
 cube(`competitor_trend`, {
   sql_table: `gold.vw_competitor_trend`,
   title: `Competitors by year`,
-  measures: { competitors: sum(`competitor_trend`, `competitors`) },
+  measures: {
+    competitors: sum(`competitor_trend`, `competitors`),
+    year_min: { type: `min`, sql: `year`, title: `Year order`, meta: { dax: `MIN ( competitor_trend[year] )` } },
+  },
   dimensions: {
     row_id: { sql: `client_location || '|' || year_label`, type: `string`, primary_key: true },
     client_location: { sql: `client_location`, type: `string` },
@@ -210,6 +226,7 @@ cube(`market_share`, {
       type: `number`, sql: `100.0 * ${CUBE.your_revenue} / NULLIF(${CUBE.market_dollars}, 0)`, title: `Your share %`,
       meta: { dax: `DIVIDE ( 100 * [Your sales], [Market a year] )` },
     },
+    value_per_tenth_pct: max(`market_share`, `value_per_tenth_pct`, { format: `currency`, title: `Each 0.1% of the market` }),
     market_order_min: { type: `min`, sql: `market_order`, title: `Order`, meta: { dax: `MIN ( market_share[market_order] )` } },
   },
   dimensions: {
@@ -255,6 +272,7 @@ cube(`expansion_city`, {
     row_id: { sql: `city || '|' || coverage || '|' || level`, type: `string`, primary_key: true },
     city: { sql: `city`, type: `string` },
     chosen: { sql: `chosen`, type: `boolean` },
+    is_today: { sql: `is_today`, type: `boolean`, title: `Today's area (comparison)` },
     miles: { sql: `miles`, type: `number` },
     coverage: { sql: `coverage`, type: `string` },
     level: { sql: `level`, type: `string` },
@@ -272,6 +290,8 @@ cube(`expansion_path`, {
     revenue: sum(`expansion_path`, `revenue`, { format: `currency`, title: `Revenue` }),
     running_total: max(`expansion_path`, `running_total`, { format: `currency`, title: `Running total` }),
     goal_revenue: max(`expansion_path`, `goal_revenue`, { format: `currency`, title: `Goal` }),
+    goal_reached_year: max(`expansion_path`, `goal_reached_year`, { title: `Goal reached in year` }),
+    plan_year_min: { type: `min`, sql: `plan_year`, title: `Year order`, meta: { dax: `MIN ( expansion_path[plan_year] )` } },
   },
   dimensions: {
     row_id: { sql: `city || '|' || year_label`, type: `string`, primary_key: true },

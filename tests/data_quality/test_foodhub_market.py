@@ -140,5 +140,16 @@ def test_expansion_path_matches_city_totals(gold_run, db, foodhub) -> None:
     last = db(f"SELECT max(running_total), max(goal_revenue), max(plan_year) FROM {G}.vw_expansion_path")[0]
     assert last[0] == pytest.approx(sum(rec.values()))
     assert last[1] == exp["goal_revenue"] and last[2] == exp["years"]
-    grid = db(f"SELECT count(DISTINCT city), count(DISTINCT miles), count(DISTINCT level) FROM {G}.vw_expansion_city")[0]
+    grid = db(f"SELECT count(DISTINCT city), count(DISTINCT miles), count(DISTINCT level) FROM {G}.vw_expansion_city "
+               f"WHERE NOT is_today")[0]
     assert grid == (len(exp["cities"]), len(exp["coverage_miles"]), len(foodhub["market"]["benchmark"]["levels"]))
+
+
+def test_expansion_today_row_is_own_radius(gold_run, db, foodhub) -> None:
+    """The comparison row for today's area matches the market around the client location."""
+    radius = foodhub["market"]["radius_miles"]
+    today = db(f"SELECT max(miles), sum(businesses) FILTER (WHERE miles = ?), "
+               f"sum(households) FILTER (WHERE miles = ?) FROM {G}.vw_expansion_city WHERE is_today AND level_order = 1",
+               [radius, radius])[0]
+    market = dict(db(f"SELECT segment_name, sum(target_market) FROM {G}.vw_market_zip GROUP BY 1"))
+    assert today == (radius, market["b2b"], market["b2c"])

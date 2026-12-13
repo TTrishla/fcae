@@ -36,11 +36,11 @@ jobs:
         run: |
           pip install -r requirements.txt
           make semantic-setup
-      - name: Census zip code file (cached)
+      - name: Census reference files (cached)
         uses: actions/cache@v4
         with:
           path: data/reference
-          key: reference-${{ hashFiles('config/pipeline.yaml') }}
+          key: reference-${{ hashFiles('config/pipeline.yaml', 'config/clients/*.yaml') }}
       - name: Synthetic data, raw -> gold
         run: make foodhub PY=python
       - name: Tests

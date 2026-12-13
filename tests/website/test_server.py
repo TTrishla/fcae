@@ -87,6 +87,26 @@ def test_menu_and_flow(site) -> None:
     assert b'href="/check"' in home
 
 
+def test_industry_and_expansion_menus(site) -> None:
+    from website.server import PAGES
+    _, body = get(site + "/industry/penetration")
+    assert b'href="/industry" aria-current="page">Industry Analysis' in body
+    assert b'href="/industry/penetration" aria-current="page">Penetration and benchmark' in body
+    assert b'aria-label="Industry Analysis"' in body
+    _, body = get(site + "/expansion/path")
+    assert b'href="/expansion" aria-current="page">Expansion Blueprint' in body
+    slugs = {p["slug"] for p in PAGES.values() if "slug" in p}
+    assert {"industry-competitors", "industry-standard", "industry-share", "industry-penetration",
+            "expansion-goal", "expansion-path"} <= slugs
+
+
+def test_every_dashboard_page_has_a_static_report() -> None:
+    """Keep REPORTS in static_site.py in step with the dashboard pages."""
+    from website.server import PAGES
+    from website.static_site import REPORTS
+    assert {p["slug"] for p in PAGES.values() if "slug" in p} == set(REPORTS)
+
+
 def test_guest_tokens(site) -> None:
     status, body = get(site + "/api/guest-token?dashboard=customer-atlas-radius")
     assert status == 200 and json.loads(body)["token"] == "t"

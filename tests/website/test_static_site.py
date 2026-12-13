@@ -113,6 +113,26 @@ def test_report_numbers_match_gold(site: Path, db) -> None:
     assert radius["reach"][""]["rows"][0]["reach_miles"] == pytest.approx(float(reach))
 
 
+def test_market_report_numbers_match_gold(site: Path, db) -> None:
+    pen = report(site, "industry-penetration")
+    assert [f["id"] for f in pen["filters"]] == ["segment_pick"]  # one segment at a time, B2B first
+    assert pen["filters"][0]["default"] == "b2b"
+    levels = pen["data"]["levels"]["segment_pick=b2b"]["rows"]
+    expected = [r[0] for r in db(f"SELECT penetration_pct FROM {G}.vw_benchmark_level "
+                                 f"WHERE segment_name = 'b2b' ORDER BY level_order DESC")]
+    assert [r["penetration_pct"] for r in levels] == pytest.approx(expected)
+    potential = pen["data"]["potential"]["segment_pick=b2c"]["rows"]
+    expected = dict(db(f"SELECT level, sum(potential) FROM {G}.vw_potential_zip WHERE segment_name = 'b2c' GROUP BY 1"))
+    assert {r["level"]: r["potential"] for r in potential} == pytest.approx(expected)
+
+    path = report(site, "expansion-path")["data"]
+    total = db(f"SELECT max(running_total) FROM {G}.vw_expansion_path")[0][0]
+    assert path["total"][""]["rows"][0]["running_total"] == pytest.approx(total)
+    competitors = report(site, "industry-competitors")["data"]
+    latest = db(f"SELECT competitors_latest FROM {G}.vw_competitor_change")[0][0]
+    assert competitors["now"][""]["rows"][0]["competitors_latest"] == latest
+
+
 def browser_check(path: Path, settings) -> dict:
     """What assets/check.js does, step by step, in Python DuckDB: proves the plan gives check_file's answer."""
     plan = browser_plan(settings)

@@ -40,6 +40,8 @@ must not be put on top of ARC or CD %: Cube recalculates them for every slice.
 | `model/cubes/fact_transaction.js` | The fact, its joins and all sales measures |
 | `model/cubes/dimensions.js` | Date, product (category only), customer, segment, customer location, client location |
 | `model/cubes/atlas.js` | Customer Atlas views: new vs repeat, purchase frequency, seasonality |
+| `model/cubes/geography.js` | Customer Atlas geography: customers by area, distance bands, operating radius |
+| `model/cubes/market.js` | Industry Analysis and Expansion Blueprint: penetration, benchmark levels, distance bands, potential, competitors, industry standard, market share, expansion cities and 5-year path |
 | `model/views/foodhub_sales.js` | `sales`: the one view report tools use (like a Power BI fields pane) |
 
 Relationships (all many-to-one from the fact): `fact_transaction` → `dim_date`, `dim_product_services`,
