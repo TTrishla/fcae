@@ -2,7 +2,7 @@
 # Bronze, silver and gold run for clients with status: active in config/clients/.
 PY ?= .venv/bin/python
 
-.PHONY: setup data reference reference-market bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-summary superset-radius superset-industry superset-expansion superset-growth superset-reports superset-embed superset website-setup website site site-preview up down test clean-data
+.PHONY: setup data reference reference-market bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-summary superset-radius superset-industry superset-expansion superset-growth superset-check superset-reports superset-embed superset website-setup website website-check site site-preview up down test clean-data
 
 SUPERSET_DIR := reporting/superset
 SUPERSET_ENV := set -a && . ./.env && set +a && export SUPERSET_CONFIG_PATH=$$PWD/superset_config.py FLASK_APP=superset
@@ -73,6 +73,13 @@ superset-expansion: ## build the two "Expansion Blueprint" dashboards (goal and 
 
 superset-growth: ## build the personas, cross-selling and partners dashboards
 	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python build_growth.py
+
+superset-check: ## run every chart of every dashboard with each value of each filter (Superset + Cube running)
+	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python check_dashboards.py
+
+website-check: ## in a browser: every page, link, button, chart and filter of the local site (make up) and the public copy (make site-preview)
+	node scripts/check_website.mjs http://localhost:3000/ --local
+	node scripts/check_website.mjs http://localhost:3001/
 
 superset-reports: superset-dashboard superset-summary superset-atlas superset-radius superset-industry superset-expansion superset-growth ## build every website dashboard
 

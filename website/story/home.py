@@ -459,7 +459,7 @@ addEventListener('scroll',tick,{passive:true});addEventListener('resize',tick);
 const q=new URLSearchParams(location.search);if(q.get('y'))scrollTo(0,+q.get('y'));tick();
 // Autoplay: the story moves on its own; a visitor's own scroll pauses it.
 const btn=document.getElementById('play');let playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,y=scrollY,last=null,hold=performance.now()+1000;
-const SPEED=450; // pixels a second: about 43 seconds for the whole story
+const SPEED=380; // pixels a second: about 51 seconds for the whole story
 function setPlay(v){playing=v;btn.textContent=v?'❚❚ Pause':'▶ Play';if(v){y=scrollY;last=null;
   if(innerHeight+scrollY>=document.documentElement.scrollHeight-2){y=0;scrollTo(0,0)}}}
 function step(t){if(playing&&t>hold){if(last!==null){y+= SPEED*(t-last)/1000;scrollTo(0,y);

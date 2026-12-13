@@ -53,8 +53,9 @@ def eq(member: str, value: Any) -> dict[str, Any]:
 
 
 def kpi(key: str, cube: str, measure: str, subtitle: str, fmt: str, filters: list[str],
-        where: list[dict[str, Any]] | None = None, title: str = "", width: int = 3) -> dict[str, Any]:
-    return {"key": key, "type": "kpi", "title": title, "subtitle": subtitle, "format": fmt, "width": width,
+        where: list[dict[str, Any]] | None = None, title: str = "", width: int = 3, zero: bool = False) -> dict[str, Any]:
+    """A headline number. zero=True: no rows means none (e.g. no repeat revenue in Year 1), shown as 0."""
+    return {"key": key, "type": "kpi", "title": title, "subtitle": subtitle, "format": fmt, "width": width, "zero": zero,
             "cube": cube, "filters": filters, "value": measure,
             "query": {"measures": [f"{cube}.{measure}"], "filters": where or []}}
 
@@ -95,7 +96,7 @@ def foundation_report() -> dict[str, Any]:
             if kind != "total":
                 where.append(eq("customer_year.customer_type", kind.capitalize()))
             row.append(kpi(f"{kind}_{n}", "customer_year", "revenue", f"Year {n}", "money", ["segment", "location"],
-                           where))
+                           where, zero=True))
         rows.append(row)
     rows.append([text("How the business is doing, month by month",
                       "Net revenue per month; each year = 12 months ending on the latest date")])
