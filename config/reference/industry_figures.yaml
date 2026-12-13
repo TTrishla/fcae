@@ -1,0 +1,24 @@
+# Published figures that no script can download (bls.gov blocks automated downloads; the food hub survey
+# is a PDF). Copied by hand from the source, with the date read. Values are as published.
+# Used by gold (sql/gold/market_views.sql) for Industry Analysis: industry standard and market share.
+
+bls_consumer_expenditure:
+  title: "Consumer Expenditure Surveys 2023, Table 1203: income before taxes, annual expenditure means"
+  source_url: https://www.bls.gov/cex/tables/calendar-year/mean-item-share-average-standard-error/cu-income-before-taxes-2023.xlsx
+  read_on: "2026-12-12"
+  unit: dollars per consumer unit (household) per year
+  # BLS income classes, mapped to the ACS B19001 household income bands used for the target market.
+  # The BLS class "$70,000 to $99,999" stands for the ACS band $75,000 to $99,999.
+  income_classes:
+    - {bls_class: "$70,000 to $99,999",   acs_columns: [B19001_E013],              food_at_home: 6080, fruits_and_vegetables: 967}
+    - {bls_class: "$100,000 to $149,999", acs_columns: [B19001_E014, B19001_E015], food_at_home: 7053, fruits_and_vegetables: 1170}
+    - {bls_class: "$150,000 to $199,999", acs_columns: [B19001_E016],              food_at_home: 8622, fruits_and_vegetables: 1382}
+    - {bls_class: "$200,000 and more",    acs_columns: [B19001_E017],              food_at_home: 9702, fruits_and_vegetables: 1641}
+
+food_hub_survey:
+  title: "2025 National Food Hub Survey, Michigan State University Center for Regional Food Systems (December 2025)"
+  source_url: https://www.canr.msu.edu/foodsystems/
+  read_on: "2026-12-10"
+  figures:
+    - {key: median_revenue, label: Median food hub, value: 631015, note: "Gross revenue per year (Table 1)"}
+    - {key: young_hub_revenue, label: Food hub in operation 2 years or less, value: 400000, note: "Under $400,000 a year"}

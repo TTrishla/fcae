@@ -1,7 +1,7 @@
 """Build the public FCAE website as static files (GitHub Pages): no Superset, no Cube, no server at visit time.
 
-Same pages and layout as the local website (website/server.py renders them with static=True). The four
-report pages show the same charts as the Superset dashboards, drawn in the browser (assets/reports.js) from
+Same pages and layout as the local website (website/server.py renders them with static=True). The report
+pages show the same charts as the Superset dashboards, drawn in the browser (assets/reports.js) from
 data/<slug>.json. Every number in those files comes from Cube's REST API: this script asks Cube for each
 chart and each filter combination and only stores the answers (it never adds, divides or ranks anything).
 "Check your data" runs the same checks as pipelines/check/upload.py in the visitor's browser (DuckDB-WASM,
@@ -36,6 +36,7 @@ ALL = "All"
 FILTERS: dict[str, dict[str, Any]] = {
     "year": {"label": "Year", "dim": "analysis_year_label", "all": True},
     "segment": {"label": "Segment", "dim": "segment_name", "all": True, "upper": True},
+    "segment_pick": {"label": "Segment", "dim": "segment_name", "all": False, "upper": True, "default": "b2b"},
     "location": {"label": "Client location", "dim": "client_location", "all": True},
     "geography": {"label": "Geography", "dim": "geography_level", "all": False, "default": "Zip code",
                   "order": "geography_level_order"},
@@ -202,11 +203,293 @@ def radius_report() -> dict[str, Any]:
     ]}
 
 
+def note(html_text: str, width: int = 12) -> dict[str, Any]:
+    """A plain explanatory line under a chart (a Markdown cell in the Superset dashboard)."""
+    return {"type": "text", "title": "", "note": html_text, "width": width}
+
+
+def vbar(key: str, cube: str, x: str, value: str, fmt: str, order: tuple[str, str], width: int = 12,
+         height: int = 380, filters: list[str] | None = None, where: list[dict[str, Any]] | None = None,
+         title: str = "") -> dict[str, Any]:
+    """Vertical columns in query order (order: (member, asc|desc))."""
+    return {"key": key, "type": "vbar", "title": title, "width": width, "height": height, "cube": cube,
+            "filters": filters or [], "x": x, "value": value, "format": fmt,
+            "query": {"dimensions": [f"{cube}.{x}"], "measures": [f"{cube}.{value}"], "filters": where or [],
+                      "order": {f"{cube}.{order[0]}": order[1]}}}
+
+
+def market_client() -> dict[str, Any]:
+    settings = load_settings()
+    return next(c for c in load_clients(settings) if c["client_id"] == CLIENT)
+
+
+def competitors_report() -> dict[str, Any]:
+    """Industry Analysis: your competitors (reporting/superset/build_industry.py, competitors)."""
+    closest = [eq("competitor_type.is_closest", "true")]
+    zip_cube = "competitor_zip"
+    return {"filters": [], "filter_cube": "competitor_change", "rows": [
+        [text("Your competitors: how many, how big, and are they growing",
+              "Food and grocery wholesalers near you, from free US Census data")],
+        [kpi("now", "competitor_change", "competitors_latest", "grocery and food wholesalers, latest year", "int", [],
+             title="Competitors within your radius"),
+         kpi("since_first", "competitor_change", "change_since_first_pct", "change in competitors", "spct", [],
+             title="Change since the first year"),
+         kpi("last_year", "competitor_change", "change_last_year_pct", "change in competitors", "spct", [],
+             title="Change in the last year"),
+         kpi("average", "competitor_type", "sales_per_business", "sales a year, metro area", "money", [], closest,
+             "Average produce wholesaler")],
+        [text("Are they growing?", "Grocery and food wholesalers inside your radius, by year (Census ZIP Code "
+                                   "Business Patterns, NAICS 4244)", 6),
+         text("Where they are", "Darker = more competitors in the zip code. Hover for your customers there", 6)],
+        [vbar("trend", "competitor_trend", "year_label", "competitors", "int", ("year_min", "asc"), 6, 520),
+         {"key": "heatmap", "type": "pins", "title": "", "width": 6, "height": 520, "cube": zip_cube, "filters": [],
+          "shade": "competitors", "measures": [("competitors", "Competitors", "int"),
+                                               ("customers", "Your customers", "int")],
+          "query": {"dimensions": [f"{zip_cube}.{d}" for d in ("longitude", "latitude", "zip_code", "city", "state")],
+                    "measures": [f"{zip_cube}.competitors", f"{zip_cube}.customers"]}}],
+        [text("How big they are", "Competitors in the metro area by type, from the 2022 Economic Census. The fresh "
+                                  "produce wholesalers are your closest competitors")],
+        [table("types", "", "competitor_type", ("competitor_type", "Official name (NAICS code)"),
+               [("businesses", "Businesses", "int"), ("sales", "Sales a year", "money"),
+                ("sales_per_business", "Average per business", "money"), ("employees", "Employees", "int")],
+               [], ("figure_order_min", "asc"), 12, 0)],
+        [note("Fewer competitors means less competition for the same customers. Competitors are also the businesses "
+              "you could buy to grow faster (see Expansion Blueprint).")],
+    ]}
+
+
+def standard_report() -> dict[str, Any]:
+    """Industry Analysis: industry standard (reporting/superset/build_industry.py, standard)."""
+    cube = "industry_standard"
+    order = f"{cube}.standard_order"
+    return {"filters": [], "filter_cube": cube, "rows": [
+        [text("Industry standard: what a business like yours makes",
+              "Your revenue next to food hubs and wholesalers, and the gap in dollars")],
+        [kpi("you", cube, "revenue", "last 12 months", "money", [], [eq(order, 0)], "Your revenue"),
+         kpi("median", cube, "revenue", "2025 National Food Hub Survey", "money", [],
+             [eq(f"{cube}.is_target", "true")], "Median food hub"),
+         kpi("gap", cube, "gap_a_year", "more a year", "money", [], [eq(f"{cube}.is_target", "true")],
+             "Your gap to the median"),
+         kpi("small", cube, "revenue", "fewer than 5 staff, in your state", "money", [], [eq(order, 21)],
+             "Small produce wholesaler")],
+        [text("What a typical business like yours makes", "Revenue a year")],
+        [vbar("compare", cube, "standard", "revenue", "money", ("standard_order_min", "asc"),
+              where=[{"member": order, "operator": "notEquals", "values": ["12"]}])],
+        [text("Your gap, in dollars", "How much more you would make a year at each standard, and over 5 years")],
+        [table("gaps", "", cube, ("standard", "Standard"),
+               [("revenue", "Revenue a year", "money"), ("gap_a_year", "Your gap a year", "money"),
+                ("gap_over_years", "Gap over 5 years", "money")], [], ("standard_order_min", "asc"), 12, 0,
+               [{"member": order, "operator": "gt", "values": ["10"]},
+                {"member": order, "operator": "lt", "values": ["30"]}])],
+        [note("Gap over 5 years = gap a year × 5, before growth. The median food hub is the fair target; wholesalers "
+              "are much bigger businesses and show the ceiling. A food hub in operation 2 years or less makes under "
+              "$400K, so its gap is an upper bound. Sources: 2025 National Food Hub Survey (MSU); Census Statistics "
+              "of US Businesses 2022; 2022 Economic Census.")],
+        [text("Industry penetration", "What share of the market food hubs usually reach")],
+        [note("Approved. No free source counts the customers of food hubs, so industry penetration by zip code is "
+              "not available. Until paid industry data is added, the industry standard on this page (revenue) "
+              "replaces it. Agreed with you on 12 December 2026 and recorded on the strategy approval form.")],
+    ]}
+
+
+def share_report() -> dict[str, Any]:
+    """Industry Analysis: your share (reporting/superset/build_industry.py, share)."""
+    cube = "market_share"
+    main = [eq(f"{cube}.segment_name", "b2b"), eq(f"{cube}.is_main", "true")]
+
+    def markets(key: str, segment: str, header: str) -> dict[str, Any]:
+        return table(key, "", cube, ("market", "Market"),
+                     [("market_dollars", header, "money"), ("share_pct", "Your share", "p4")], [],
+                     ("market_order_min", "asc"), 6, 0, [eq(f"{cube}.segment_name", segment)])
+    return {"filters": [], "filter_cube": cube, "rows": [
+        [text("Your share: how much of the market you have",
+              "The market in dollars, your sales against it, and what each share is worth")],
+        [kpi("market", cube, "market_dollars", "metro area, sales a year", "money", [], main,
+             "Fresh produce wholesale market"),
+         kpi("sales", cube, "your_revenue", "B2B, last 12 months", "money", [], main, "Your business sales"),
+         kpi("share", cube, "share_pct", "of the fresh produce market", "p3", [], main, "Your share"),
+         kpi("tenth", cube, "value_per_tenth_pct", "a year", "money", [], main, "Each 0.1% of the market")],
+        [text("What each share of the market is worth",
+              "Business (B2B) revenue a year at each share of the fresh produce wholesale market")],
+        [vbar("scenarios", "share_scenario", "scenario", "revenue", "money", ("revenue", "asc"))],
+        [text("Business customers (B2B)", "Grocers, restaurants and schools buy fresh produce from wholesalers", 6),
+         text("Household customers (B2C)", "Households earning $75K+ inside your radius: what they spend on food "
+                                           "a year", 6)],
+        [markets("b2b", "b2b", "Sales a year"), markets("b2c", "b2c", "Spending a year")],
+        [note("Sources: 2022 Economic Census, wholesale trade (market = sales of all wholesalers in the area); BLS "
+              "Consumer Expenditure Surveys 2023, Table 1203 (spending by income); Census American Community Survey "
+              "2023 (households by income).")],
+    ]}
+
+
+def level_colours(client: dict[str, Any]) -> dict[str, str]:
+    """Map colours for the level a zip code reaches: highest level darkest; excluded groups in greys."""
+    shades = ["#1E3A8A", "#1D4ED8", "#3B82F6", "#60A5FA", "#93C5FD", "#BFDBFE"]
+    levels = [l["level"] for l in client["market"]["benchmark"]["levels"]]
+    out = {lvl: shades[min(i, len(shades) - 1)] for i, lvl in enumerate(levels)}
+    out[f"Below {levels[-1]}"] = "#DBEAFE"
+    out.update({"Excluded: unusually high": "#5B6270", "Excluded: no customers": "#FFFFFF",
+                "No target market": "#C9CED6"})
+    return out
+
+
+def penetration_report() -> dict[str, Any]:
+    """Industry Analysis: penetration and benchmark (reporting/superset/build_industry.py, penetration)."""
+    seg = ["segment_pick"]
+    pz = "penetration_zip"
+    pen_measures = [("customers", "Customers", "int"), ("target_market", "Target market", "int"),
+                    ("penetration_pct", "Penetration", "p3")]
+    return {"filters": seg, "filter_cube": pz, "rows": [
+        [text("Penetration: how much of your market you reach",
+              "Your customers as a share of the target market in each zip code, graded against your own best zip "
+              "codes. Use the Segment filter to switch between businesses (B2B) and households (B2C)")],
+        [kpi("b2b", pz, "penetration_pct", "of target businesses", "p2", [], [eq(f"{pz}.segment_name", "b2b")],
+             "B2B penetration"),
+         kpi("b2c", pz, "penetration_pct", "of households $75K+", "p3", [], [eq(f"{pz}.segment_name", "b2c")],
+             "B2C penetration"),
+         kpi("zips", pz, "zips_with_customers", "the rest are white space", "int", [], title="Zip codes with customers"),
+         kpi("zips_all", pz, "zips_in_area", "with a zip code centre inside the radius", "int", [],
+             title="Zip codes in your radius")],
+        [text("Penetration by zip code", "Colour = the level each zip code reaches. Hover: customers, target "
+                                         "market, penetration", 6),
+         text("Benchmark levels", "Your own best zip codes set the bar: the penetration a zip code must reach for "
+                                  "each level", 6)],
+        [{"key": "map", "type": "pins", "title": "", "width": 6, "height": 520, "cube": pz, "filters": seg,
+          "label": "zip_label", "colour_by": "level_reached", "colours": level_colours(market_client()),
+          "measures": pen_measures,
+          "query": {"dimensions": [f"{pz}.{d}" for d in ("longitude", "latitude", "zip_label", "level_reached")],
+                    "measures": [f"{pz}.{m}" for m, _, _ in pen_measures]}},
+         vbar("levels", "benchmark_level", "level_label", "penetration_pct", "p3", ("level_order_min", "desc"), 6,
+              520, seg)],
+        [text("How the zip codes are used", "Only zip codes with customers and a normal share set the benchmark", 6),
+         text("Penetration by distance band", "Customers ÷ target market across every zip code in the band, against "
+                                              "the average benchmark (dashed)", 6)],
+        [vbar("groups", pz, "zip_group_label", "zip_codes", "int", ("zip_group_order_min", "asc"), 6, 400, seg),
+         {"key": "bands", "type": "lines", "title": "", "width": 6, "height": 400, "cube": "penetration_band",
+          "filters": seg, "x": "band_label", "format": "p3",
+          "values": [("penetration_pct", "Your penetration"), ("average_benchmark_pct", "Average benchmark")],
+          "query": {"dimensions": ["penetration_band.band_label"],
+                    "measures": ["penetration_band.penetration_pct", "penetration_band.average_benchmark_pct"],
+                    "order": {"penetration_band.band_order_min": "asc"}}}],
+        [note("Excluded from the benchmark only: zip codes with no customers come back in Potential below, where "
+              "they are often the biggest opportunities. Unusually high = above the upper quartile + 1.5 × IQR. "
+              "Benchmark method agreed with you on 12 December 2026.")],
+        [text("Your strongest zip codes", "Penetration and the level each zip code reaches")],
+        [{**table("strongest", "", pz, ("zip_label", "Zip code"),
+                  [("distance_miles_max", "Miles", "d1"), ("target_market", "Target market", "int"),
+                   ("customers", "Customers", "int"), ("penetration_pct", "Penetration", "p2")],
+                  seg, ("penetration_pct", "desc"), 12, 0, [{"member": f"{pz}.zip_penetration_pct", "operator": "gt",
+                                                             "values": ["0"]}], 10),
+          }],
+        [text("Potential in your area", "Extra revenue a year if every zip code inside your radius reached each "
+                                        "level, including zip codes with no customers yet")],
+        [vbar("potential", "potential_zip", "level", "potential", "money", ("level_order_min", "asc"), 6, 420, seg),
+         table("potential_zips", "Where the potential is (at the highest level)", "potential_zip",
+               ("zip_label", "Zip code"),
+               [("distance_miles", "Miles", "d1"), ("customers", "Customers", "int"),
+                ("potential", "Potential a year", "money")], seg, ("potential", "desc"), 6, 420,
+               [eq("potential_zip.level_order", 1)], 10, ("potential",))],
+        [note("Potential = level penetration × target market × revenue per customer − revenue already earned there "
+              "(never below 0).")],
+    ]}
+
+
+def goal_report() -> dict[str, Any]:
+    """Expansion Blueprint: goal and cities (reporting/superset/build_expansion.py, goal)."""
+    ec = "expansion_city"
+    comparison = [eq(f"{ec}.is_comparison", "true")]
+    return {"filters": [], "filter_cube": ec, "rows": [
+        [text("Your goal: revenue over the next 5 years",
+              "Which two cities could get you there, from the same target market and benchmark as your area today")],
+        [kpi("goal", "expansion_path", "goal_revenue", "revenue over the next 5 years", "money", [], title="Your goal",
+             width=4),
+         kpi("today", "industry_standard", "revenue", "revenue, last 12 months", "money", [],
+             [eq("industry_standard.standard_order", 0)], "Today", 4),
+         kpi("recommended", "expansion_path", "running_total", "5-year total from the chosen cities", "money", [],
+             title="Recommended setup", width=4)],
+        [text("Which cities could get you there",
+              "5-year revenue each city could bring at the comparison level and coverage (set in your plan)")],
+        [vbar("cities", ec, "city", "five_year_revenue", "mm", ("five_year_revenue", "desc"),
+              where=[*comparison, eq(f"{ec}.is_today", "false")])],
+        [text("The cities compared", "Same target market as today: grocery stores, restaurants and private schools "
+                                     "(B2B); households earning $75K+ (B2C). Your area today is shown for comparison")],
+        [table("compare", "", ec, ("city", "City"),
+               [("businesses", "Businesses", "int"), ("households", "Households $75K+", "int"),
+                ("growth_pct", "Industry growth a year", "sp1"), ("year1_revenue", "Year 1", "money"),
+                ("five_year_revenue", "5-year total", "money")], [], ("five_year_revenue", "desc"), 12, 0,
+               comparison)],
+        [note("Industry growth = change in the number of target businesses from 2022 to 2023 (Census ZIP Code "
+              "Business Patterns). Year 1 = level penetration × target market × revenue per customer; each later "
+              "year grows by the industry growth rate.")],
+        [text("Why these two cities", "The biggest markets within a day's drive of your warehouse")],
+        [note("Size: the two biggest target markets in the comparison. Growth: both are growing. Each needs its own "
+              "warehouse. Together they make the most of any pair, so the goal is reachable at a level you already "
+              "reach in your own best zip codes.")],
+    ]}
+
+
+def path_report() -> dict[str, Any]:
+    """Expansion Blueprint: 5-year path (reporting/superset/build_expansion.py, path)."""
+    client = market_client()
+    exp, ec, ep = client["expansion"], "expansion_city", "expansion_path"
+    cities = [c["city"] for c in exp["cities"] if c.get("chosen")]
+    levels = [l["level"] for l in client["market"]["benchmark"]["levels"]]
+    recommended = [eq(f"{ec}.is_recommended", "true")]
+
+    def heat(i: int, city: str) -> dict[str, Any]:
+        return {"key": f"city_{i}", "type": "pivot", "title": city, "width": 12 // len(cities), "cube": ec,
+                "filters": [], "rows": "coverage", "rows_label": "Coverage",
+                "row_order": [f"{int(m)} miles" for m in exp["coverage_miles"]], "cols": "level",
+                "col_order": levels, "value": "five_year_revenue", "format": "mm",
+                "query": {"dimensions": [f"{ec}.coverage", f"{ec}.level"], "measures": [f"{ec}.five_year_revenue"],
+                          "filters": [eq(f"{ec}.city", city)]}}
+    return {"filters": [], "filter_cube": ec, "rows": [
+        [text("The path to the goal: how much you cover and how deep you go",
+              "The chosen cities together, year by year, and what it takes")],
+        [kpi("total", ep, "running_total", "from the chosen cities", "money", [], title="5-year total", width=4),
+         kpi("coverage", ec, "miles_min", "miles around each city centre", "int", [], recommended, "Coverage", 4),
+         kpi("reached", ep, "goal_reached_year", "year of the plan", "int", [], title="Goal reached", width=4)],
+        [text("How much you cover and how deep you go",
+              "5-year revenue from each city for each coverage and benchmark level. Darker = more")],
+        [heat(i, c) for i, c in enumerate(cities)],
+        [note("Wider coverage means more customers to reach; a higher level means a bigger share of them. The "
+              "recommended coverage and level are set in your plan.")],
+        [text("Year by year", "Revenue from each city every year, and the running total against the goal (dashed)")],
+        [{"key": "years", "type": "stack", "title": "", "width": 6, "height": 420, "cube": ep, "filters": [],
+          "x": "year_label", "series": "city", "value": "revenue", "format": "mm",
+          "query": {"dimensions": [f"{ep}.year_label", f"{ep}.city"], "measures": [f"{ep}.revenue"],
+                    "order": {f"{ep}.plan_year_min": "asc"}}},
+         {"key": "running", "type": "lines", "title": "", "width": 6, "height": 420, "cube": ep, "filters": [],
+          "x": "year_label", "format": "mm", "values": [("running_total", "Running total"), ("goal_revenue", "Goal")],
+          "query": {"dimensions": [f"{ep}.year_label"], "measures": [f"{ep}.running_total", f"{ep}.goal_revenue"],
+                    "order": {f"{ep}.plan_year_min": "asc"}}}],
+        [text("What it takes", "Customers each city needs at the recommended level and coverage")],
+        [table("takes", "", ec, ("city", "City"),
+               [("b2b_customers_needed", "Businesses needed", "int"), ("businesses", "Businesses in reach", "int"),
+                ("b2c_customers_needed", "Households needed", "int"), ("households", "Households in reach", "int"),
+                ("year1_revenue", "Year 1 revenue", "money"), ("five_year_revenue", "5-year total", "money")],
+               [], ("city_order_min", "asc"), 12, 0, [*recommended, eq(f"{ec}.chosen", "true")])],
+        [note("Read with care. The formula assumes each city reaches the level in year 1. A slower start pushes the "
+              "goal past year 5.")],
+        [text("Action items", "How to get there faster")],
+        [note("Open a warehouse in each city. Buy a wholesaler (acquisition partner) in each city to start with "
+              "customers. Team up with caterers, bakeries and cold-chain trucking (strategic partners). Start with "
+              "the best zip codes in each city. You approve the cities, coverage, benchmark level and growth source "
+              "on the strategy approval form.")],
+    ]}
+
+
 REPORTS: dict[str, Callable[[], dict[str, Any]]] = {
     "data-foundation-summary": foundation_report,
     "customer-atlas-summary": summary_report,
     "customer-atlas-geography": geography_report,
     "customer-atlas-radius": radius_report,
+    "industry-competitors": competitors_report,
+    "industry-standard": standard_report,
+    "industry-share": share_report,
+    "industry-penetration": penetration_report,
+    "expansion-goal": goal_report,
+    "expansion-path": path_report,
 }
 
 

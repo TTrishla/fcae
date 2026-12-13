@@ -1,5 +1,5 @@
 """FCAE website (local): the page flow (home, check your data, Data Foundation, Customer Atlas, Industry
-Analysis) with Superset dashboards embedded and an instant data check for uploaded files.
+Analysis, Expansion Blueprint) with Superset dashboards embedded and an instant data check for uploaded files.
 
 The browser never sees a Superset password. It asks this server for a guest token; the server
 logs in to Superset, finds the dashboard's embed id and asks Superset for a short-lived token
@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import tempfile
 import urllib.parse
 import urllib.request
@@ -58,9 +59,32 @@ PAGES: dict[str, dict[str, Any]] = {
                                "subtitle": "How far your customers are from you, how dense they are, and where "
                                            "the revenue comes from.",
                                "slug": "customer-atlas-radius", "height": 2000},
-    "/industry": {"nav": "Industry Analysis", "title": "Industry Analysis", "step": "Step 4",
-                  "subtitle": "How your customers compare with the whole market around you.",
-                  "body": "industry.html"},
+    "/industry": {"nav": "Industry Analysis", "group": "industry", "tab": "Your competitors",
+                  "title": "Industry Analysis: your competitors", "step": "Step 4 · " + DEMO,
+                  "subtitle": "How many competitors are near you, how big they are, and whether they are growing.",
+                  "slug": "industry-competitors", "height": 1550},
+    "/industry/standard": {"group": "industry", "tab": "Industry standard",
+                           "title": "Industry Analysis: industry standard", "step": "Step 4 · " + DEMO,
+                           "subtitle": "What a business like yours makes, and your gap in dollars.",
+                           "slug": "industry-standard", "height": 1650},
+    "/industry/share": {"group": "industry", "tab": "Your share",
+                        "title": "Industry Analysis: your share of the market", "step": "Step 4 · " + DEMO,
+                        "subtitle": "The market in dollars, your sales against it, and what each share is worth.",
+                        "slug": "industry-share", "height": 1400},
+    "/industry/penetration": {"group": "industry", "tab": "Penetration and benchmark",
+                              "title": "Industry Analysis: penetration and benchmark", "step": "Step 4 · " + DEMO,
+                              "subtitle": "How much of your market you reach, graded against your own best zip "
+                                          "codes, and what reaching each level is worth.",
+                              "slug": "industry-penetration", "height": 2800},
+    "/expansion": {"nav": "Expansion Blueprint", "group": "expansion", "tab": "Goal and cities",
+                   "title": "Expansion Blueprint: your goal and the cities", "step": "Step 5 · " + DEMO,
+                   "subtitle": "Which two cities could get you to your goal, from the same target market and "
+                               "benchmark as your area today.",
+                   "slug": "expansion-goal", "height": 1750},
+    "/expansion/path": {"group": "expansion", "tab": "5-year path",
+                        "title": "Expansion Blueprint: the 5-year path", "step": "Step 5 · " + DEMO,
+                        "subtitle": "How much you cover, how deep you go, and the path to the goal year by year.",
+                        "slug": "expansion-path", "height": 1950},
 }
 DASHBOARDS = {page["slug"] for page in PAGES.values() if "slug" in page}  # slugs the website may embed
 FLOW = list(PAGES)  # Back / Next follow this order
@@ -158,6 +182,21 @@ PRIVACY = {False: "The file is checked and then deleted: nothing is kept.",
            True: "The file is checked here, in your browser: it is never uploaded or kept."}
 
 
+def book_call(text: str) -> str:
+    """Fill every {{BOOK_CALL:<sentence>}} (a full-width section) and {{BOOK_CALL_CARD:<sentence>}} (a card
+    in a row of cards) with "Book a call" (contact.booking_url in config/pipeline.yaml), or remove it while no
+    booking page is set."""
+    url = str(load_settings().contact.get("booking_url") or "").strip()
+
+    def section(match: re.Match[str]) -> str:
+        if not url.startswith("https://"):
+            return ""
+        template = "book_call_card.html" if match.group(1) else "book_call.html"
+        return fill((ROOT / "pages" / template).read_text(),
+                    {"BOOK_URL": html.escape(url), "BOOK_TEXT": html.escape(match.group(2))})
+    return re.sub(r"\{\{BOOK_CALL(_CARD)?:([^}]*)\}\}", section, text)
+
+
 def page_body(page: dict[str, Any], static: bool = False) -> str:
     body = page.get("body", "")
     if body == "foundation":
@@ -168,6 +207,7 @@ def page_body(page: dict[str, Any], static: bool = False) -> str:
         text = ""
     if "slug" in page:
         text += (ROOT / "pages" / ("report.html" if static else "dashboard.html")).read_text()
+    text = book_call(text)
     cfg = load_settings().upload_check
     return fill(text, {"HEIGHT": str(int(page.get("height", 1200))), "MAX_MB": str(cfg["max_megabytes"]),
                        "REQUIRED": html.escape(", ".join(cfg["required_columns"])),
@@ -199,7 +239,8 @@ def render_page(path: str, base: str = "/", static: bool = False) -> str:
                            for p, v in PAGES.items() if "nav" in v)
     tabs = ""
     if group:
-        tabs = '<nav class="tabs" aria-label="Customer Atlas">' + "".join(
+        group_name = next(v["nav"] for v in PAGES.values() if v.get("group") == group and "nav" in v)
+        tabs = f'<nav class="tabs" aria-label="{html.escape(group_name)}">' + "".join(
             link(p, v["tab"], p == path) for p, v in PAGES.items() if v.get("group") == group) + "</nav>"
     i = FLOW.index(path)
     back = (f'<a href="{FLOW[i - 1]}">← {html.escape(PAGES[FLOW[i - 1]].get("tab") or PAGES[FLOW[i - 1]]["nav"])}</a>'

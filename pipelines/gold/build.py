@@ -1,7 +1,8 @@
 """Silver -> gold star schema for one client.
 
 Tables: fact_transaction, dim_customer, dim_customer_segment, dim_location,
-dim_product_services (category only), dim_client_location, dim_date.
+dim_product_services (category only), dim_client_location, dim_date. For clients with a market section:
+the market tables and the Industry Analysis / Expansion Blueprint views (public reference data).
 Usage: python -m pipelines.gold.build [--client CLIENT_ID]
 """
 from __future__ import annotations
@@ -13,6 +14,8 @@ from typing import Any
 from pipelines.common.config import (Settings, active_clients, gold_export_dir, load_settings, schema,
                                      website_export_file)
 from pipelines.common.warehouse import RunLogEntry, connect, log_run, new_run_id, now, q, render_sql, run_sql_script
+from pipelines.reference.market import ensure_market_data, figures
+from pipelines.reference.zip_centroids import ensure_zip_centroids
 from pipelines.silver.build import bronze_table, silver_table, sql_str
 
 PIPELINE = "gold_build"
@@ -20,6 +23,13 @@ ATLAS_VIEWS = ["vw_current_region_arc_cd", "vw_customer_new_vs_repeat", "vw_cust
                "vw_customer_year_revenue", "vw_seasonality"]
 GEOGRAPHY_VIEWS = ["vw_customer_distance", "vw_distance_bands", "vw_customer_distance_band", "vw_customer_geography",
                    "vw_operating_radius"]
+MARKET_TABLES = ["dim_target_market_attribute", "fact_market_area_zip", "fact_household_income",
+                 "fact_target_market_count", "fact_competitor_count", "ref_industry_figure", "ref_household_spending"]
+MARKET_VIEWS = ["vw_benchmark_level_setting", "vw_revenue_per_customer", "vw_market_zip", "vw_penetration_zip",
+                "vw_benchmark_level", "vw_penetration_zip_level", "vw_penetration_band", "vw_potential_zip",
+                "vw_competitor_trend", "vw_competitor_change", "vw_competitor_zip", "vw_competitor_type",
+                "vw_industry_standard", "vw_market_share", "vw_share_scenario", "vw_expansion_city",
+                "vw_expansion_path"]
 FOUNDATION_VIEWS = ["vw_data_foundation_summary", "vw_data_checks", "vw_sample_upload"]  # for the website, exported as JSON
 GOLD_TABLES = ["dim_date", "dim_customer_segment", "dim_location", "dim_client_location", "dim_customer",
                "dim_product_services", "fact_transaction"]
@@ -44,6 +54,72 @@ def distance_band_params(client: dict[str, Any]) -> dict[str, str]:
     return {"band_edges": ", ".join(f"({e:g})" for e in edges), "coverage_target": f"{target:g}"}
 
 
+def values(rows: list[tuple[Any, ...]]) -> str:
+    """Rows as a SQL VALUES list (strings quoted, None as NULL, booleans as true/false)."""
+    def lit(v: Any) -> str:
+        if v is None:
+            return "NULL"
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, (int, float)):
+            return repr(v)
+        return sql_str(str(v))
+    return ", ".join("(" + ", ".join(lit(v) for v in row) + ")" for row in rows)
+
+
+def market_params(settings: Settings, client: dict[str, Any]) -> dict[str, str]:
+    """Placeholders for sql/gold/market_tables.sql and market_views.sql, from the client config and the
+    reference figures."""
+    market, expansion = client["market"], client["expansion"]
+    comp, ref = market["competitors"], figures(settings)
+    files = dict(zip(["zbp_file", "acs_file", "ec_file", "susb_file"], ensure_market_data(settings)))
+    attributes = [(i, "b2b", t["type"], "ZIP Code Business Patterns", t["naics"], t["official_name"])
+                  for i, t in enumerate(market["target_market"]["b2b"], 1)]
+    b2c_start = len(attributes) + 1
+    attributes += [(b2c_start + i, "b2c", t["type"], "American Community Survey", ", ".join(t["acs_columns"]),
+                    t["official_name"]) for i, t in enumerate(market["target_market"]["b2c"])]
+    acs_year = settings.reference["market"]["acs_income"]["year"]
+    acs = [(b2c_start + i, col, acs_year) for i, t in enumerate(market["target_market"]["b2c"]) for col in t["acs_columns"]]
+    levels = market["benchmark"]["levels"]
+    average = min(levels, key=lambda l: abs(l["percentile"] - 0.5))["level"]
+    zbp_years = sorted(comp["zbp_years"])
+    spending = [(c["bls_class"], col, c["food_at_home"], c["fruits_and_vegetables"])
+                for c in ref["bls_consumer_expenditure"]["income_classes"] for col in c["acs_columns"]]
+    survey = ref["food_hub_survey"]
+    params = {
+        "client_name": client["display_name"].replace("'", "''"),
+        "zcta_file": str(ensure_zip_centroids(settings)).replace("'", "''"),
+        **{k: str(v).replace("'", "''") for k, v in files.items()},
+        "attributes_values": values(attributes), "acs_values": values(acs),
+        "cities_values": values([(i, c["city"], c["center_zip"], bool(c.get("chosen")))
+                                 for i, c in enumerate(expansion["cities"], 1)]),
+        "radius_miles": f"{float(market['radius_miles']):g}",
+        "city_max_miles": f"{max(float(m) for m in expansion['coverage_miles']):g}",
+        "zbp_year": str(int(market["zbp_year"])), "prev_year": str(zbp_years[-2]), "first_year": str(zbp_years[0]),
+        "zbp_naics": comp["zbp_naics"], "closest_naics": comp["closest_naics"],
+        "competitor_types": values([(i, t["naics"], t["official_name"]) for i, t in enumerate(comp["types"], 1)]),
+        "metro_geo_id": comp["metro"]["geo_id"], "metro_name": comp["metro"]["name"].replace("'", "''"),
+        "state_code": comp["state"]["code"],
+        "size_class_values": values([(i, c["code"], c["label"]) for i, c in enumerate(comp["size_classes"], 1)]),
+        "survey_values": values([(i, f["key"], f["label"], survey["title"], f["value"])
+                                 for i, f in enumerate(survey["figures"], 1)]),
+        "spending_values": values(spending),
+        "levels_values": values([(i, l["level"], l["percentile"]) for i, l in enumerate(levels, 1)]),
+        "percentiles": ", ".join(f"{float(l['percentile']):g}" for l in levels),
+        "iqr": f"{float(market['benchmark']['outlier_iqr']):g}", "average_level": average,
+        "years": str(int(expansion["years"])), "goal": f"{float(expansion['goal_revenue']):g}",
+        "coverage_values": values([(float(m),) for m in expansion["coverage_miles"]]),
+        "rec_miles": f"{float(expansion['recommended']['miles']):g}", "rec_level": expansion["recommended"]["level"],
+        "cmp_miles": f"{float(expansion['compare_at']['miles']):g}", "cmp_level": expansion["compare_at"]["level"],
+        "scenario_values": values([(i, float(p)) for i, p in enumerate(market["share_scenarios_pct"], 1)]),
+    }
+    return params
+
+
+def market_names(client: dict[str, Any]) -> list[str]:
+    return MARKET_TABLES + MARKET_VIEWS if client.get("market") else []
+
+
 def check_reconciles(con: Any, client: dict[str, Any]) -> None:
     gold = q(schema(client, "gold"))
     silver_rows, silver_sum = con.execute(f"SELECT count(*), sum(revenue) FROM {silver_table(client)}").fetchone()
@@ -58,7 +134,7 @@ def export_parquet(con: Any, settings: Settings, client: dict[str, Any]) -> None
     out = gold_export_dir(settings, client)
     out.mkdir(parents=True, exist_ok=True)
     gold = q(schema(client, "gold"))
-    for name in GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS:
+    for name in GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS + market_names(client):
         target = str(out / f"{name}.parquet").replace("'", "''")
         con.execute(f"COPY (SELECT * FROM {gold}.{q(name)}) TO '{target}' (FORMAT parquet)")
 
@@ -101,8 +177,12 @@ def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tup
             run_sql_script(con, render_sql(settings, "gold/foundation_views.sql", gold=gold,
                                            ops=q(schema(client, "ops")), bronze_table=bronze_table(client),
                                            silver_table=silver_table(client)))
+            if client.get("market"):
+                params = {"gold": gold, **market_params(settings, client)}
+                run_sql_script(con, render_sql(settings, "gold/market_tables.sql", **params))
+                run_sql_script(con, render_sql(settings, "gold/market_views.sql", **params))
             counts = {t: con.execute(f"SELECT count(*) FROM {gold}.{q(t)}").fetchone()[0]
-                      for t in GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS}
+                      for t in GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS + market_names(client)}
             entry = RunLogEntry(PIPELINE, name, "silver", client["silver"]["table"], "success", rows_in,
                                 counts["fact_transaction"])
             log_run(con, client, run_id, entry, started, now())

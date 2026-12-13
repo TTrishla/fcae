@@ -1,7 +1,7 @@
 # FCAE website (local)
 
-The FCAE website flow: home, check your data, Data Foundation, Customer Atlas (three pages) and Industry
-Analysis. Report pages embed Superset dashboards on this computer; the public copy on GitHub Pages draws
+The FCAE website flow: home, check your data, Data Foundation, Customer Atlas (three pages), Industry
+Analysis (four pages) and Expansion Blueprint (two pages). Report pages embed Superset dashboards on this computer; the public copy on GitHub Pages draws
 the same charts without Superset (see *Public website* below).
 
 Wireframe of every page: https://claude.ai/artifact/51VJzKsv8KyiFnu9z44qkN
@@ -53,7 +53,12 @@ In order (Back / Next on each page follow it):
 | `/customer-atlas` | Customer Atlas summary: customers, repeat / one-time, status, B2B / B2C, buying pattern | `make superset-summary` |
 | `/customer-atlas/where` | Where customers are: map and top 10 zip codes, cities or states | `make superset-atlas` |
 | `/customer-atlas/radius` | Operating radius: distances, density by distance band, revenue by band, reach | `make superset-radius` |
-| `/industry` | Industry Analysis: what it will show (needs market data, no numbers yet) | `website/pages/industry.html` |
+| `/industry` | Industry Analysis: your competitors (count, trend, heatmap, size by type) | dashboard `industry-competitors` (`make superset-industry`) |
+| `/industry/standard` | Industry standard: what a business like yours makes, gap in dollars | dashboard `industry-standard` |
+| `/industry/share` | Your share of the market (B2B wholesale, B2C household spending) | dashboard `industry-share` |
+| `/industry/penetration` | Penetration by zip code, benchmark levels, distance bands, potential | dashboard `industry-penetration` |
+| `/expansion` | Expansion Blueprint: goal and candidate cities | dashboard `expansion-goal` (`make superset-expansion`) |
+| `/expansion/path` | 5-year path: per-city coverage × level heatmaps, year by year, what it takes | dashboard `expansion-path` |
 
 The upload check reads the file in DuckDB, returns the summary and deletes the file: nothing is stored.
 Its columns and size limit are in `config/pipeline.yaml` (`upload_check`). The Data Foundation numbers

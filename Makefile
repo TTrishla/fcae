@@ -2,7 +2,7 @@
 # Bronze, silver and gold run for clients with status: active in config/clients/.
 PY ?= .venv/bin/python
 
-.PHONY: setup data reference bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-summary superset-radius superset-reports superset-embed superset website-setup website site site-preview up down test clean-data
+.PHONY: setup data reference reference-market bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-summary superset-radius superset-industry superset-expansion superset-reports superset-embed superset website-setup website site site-preview up down test clean-data
 
 SUPERSET_DIR := reporting/superset
 SUPERSET_ENV := set -a && . ./.env && set +a && export SUPERSET_CONFIG_PATH=$$PWD/superset_config.py FLASK_APP=superset
@@ -19,6 +19,9 @@ data:       ## generate synthetic raw files for every client
 
 reference:  ## download Census zip code center points (once)
 	$(PY) -m pipelines.reference.zip_centroids
+
+reference-market: ## download the public market data for Industry Analysis and Expansion (once; --force to refresh)
+	$(PY) -m pipelines.reference.market
 
 bronze:     ## raw -> one combined bronze table per active client (skips files already loaded)
 	$(PY) -m pipelines.bronze.loader
@@ -62,7 +65,13 @@ superset-summary: ## build the "Customer Atlas: summary" dashboard (customers, s
 superset-radius: ## build the "Customer Atlas: operating radius" dashboard (distances, density rings, reach)
 	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python build_atlas_radius.py
 
-superset-reports: superset-dashboard superset-summary superset-atlas superset-radius ## build every website dashboard
+superset-industry: ## build the four "Industry Analysis" dashboards (competitors, standard, share, penetration)
+	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python build_industry.py
+
+superset-expansion: ## build the two "Expansion Blueprint" dashboards (goal and cities, 5-year path)
+	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python build_expansion.py
+
+superset-reports: superset-dashboard superset-summary superset-atlas superset-radius superset-industry superset-expansion ## build every website dashboard
 
 superset-embed: ## once: create the read-only "FCAE Embedded" role that website guest tokens use
 	cd $(SUPERSET_DIR) && $(SUPERSET_ENV) && .venv/bin/python setup_embed.py
