@@ -80,6 +80,11 @@ def gold_export_dir(settings: Settings, client: dict[str, Any]) -> Path:
     return settings.exports_dir / client["warehouse"]["database"] / "gold"
 
 
+def home_story_file(settings: Settings, client: dict[str, Any]) -> Path:
+    """Home page story facts and map points: <exports_dir>/<database>/website/home_story.json."""
+    return website_export_file(settings, client).parent / "home_story.json"
+
+
 def website_export_file(settings: Settings, client: dict[str, Any]) -> Path:
     """Data Foundation summary for the website: <exports_dir>/<database>/website/foundation_summary.json."""
     return settings.exports_dir / client["warehouse"]["database"] / "website" / "foundation_summary.json"
