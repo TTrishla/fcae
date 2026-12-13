@@ -479,17 +479,136 @@ def path_report() -> dict[str, Any]:
     ]}
 
 
+def text_table(key: str, cube: str, dims: list[tuple[str, str]], order: str, where: list[dict[str, Any]],
+               width: int = 12, measures: list[tuple[str, str, str]] | None = None, desc: bool = False,
+               limit: int = 50) -> dict[str, Any]:
+    """A table with several text columns (and optional measures), ordered by a measure (shown only if listed)."""
+    shown = measures or []
+    return {"key": key, "type": "table", "title": "", "width": width, "height": 0, "cube": cube, "filters": [],
+            "columns": [{"key": d, "label": h} for d, h in dims]
+                       + [{"key": m, "label": h, "format": f, "bar": False} for m, h, f in shown],
+            "query": {"dimensions": [f"{cube}.{d}" for d, _ in dims],
+                      "measures": list(dict.fromkeys([f"{cube}.{m}" for m, _, _ in shown] + [f"{cube}.{order}"])),
+                      "filters": where, "order": {f"{cube}.{order}": "desc" if desc else "asc"}, "limit": limit}}
+
+
+def profile(key: str, segment: str, width: int, intro: bool = False) -> dict[str, Any]:
+    """The persona in words (vw_persona_story): headings and sentences, in section order."""
+    ps = "persona_story"
+    return {"key": key, "type": "profile", "title": "", "width": width, "cube": ps, "filters": [], "intro": intro,
+            "query": {"dimensions": [f"{ps}.{d}" for d in ("persona_name", "heading", "body")],
+                      "measures": [f"{ps}.section_order_min"], "filters": [eq(f"{ps}.segment_name", segment)],
+                      "order": {f"{ps}.section_order_min": "asc"}}}
+
+
+def personas_report() -> dict[str, Any]:
+    """Customer Atlas: your ideal customers (reporting/superset/build_growth.py, personas)."""
+    return {"filters": [], "filter_cube": "persona", "rows": [
+        [text("Meet your ideal customers",
+              "Who your best customers are, how they buy, and how to find more like them, in plain words")],
+        [profile("intro", "All", 12, intro=True)],
+        [profile("b2b", "b2b", 6), profile("b2c", "b2c", 6)],
+        [text("What an ideal customer is worth", "Revenue a year per customer, last 12 months", 6),
+         text("How to use this", "", 6)],
+        [{"key": "spend", "type": "bars", "title": "", "width": 6, "height": 420, "cube": "persona", "filters": [],
+          "x": "segment_name", "upper": "segment_name", "format": "money",
+          "values": [("ideal_revenue_per_customer_12m", "Ideal customer"),
+                     ("revenue_per_customer_12m", "Average customer")],
+          "query": {"dimensions": ["persona.segment_name"],
+                    "measures": ["persona.ideal_revenue_per_customer_12m", "persona.revenue_per_customer_12m"],
+                    "order": {"persona.segment_name": "asc"}}},
+         note("Aim your marketing at people like these: the same kind of business, or households in zip codes like "
+              "theirs, within the same distance. Lead with what they buy most, before their busiest month. The rule "
+              "for an ideal customer is set in your plan, and you can change it.", 6)],
+    ]}
+
+
+def cross_selling_report() -> dict[str, Any]:
+    """Customer Atlas: sell more (reporting/superset/build_growth.py, cross_selling)."""
+    cs, cc = "cross_selling", "cross_selling_customer"
+    everyone = [eq(f"{cs}.segment_name", "All")]
+    gaps = vbar("gaps", cs, "pair_label", "customers_a_not_b", "int", ("customers_a_not_b", "desc"), where=everyone)
+    gaps["query"]["limit"] = 10
+    return {"filters": [], "filter_cube": cs, "rows": [
+        [text("Sell more to the customers you have",
+              "Products your customers often buy together, and who buys one but not yet the other (last 3 years)")],
+        [kpi("customers", cc, "customers", "buy one product, not yet another", "int", [],
+             title="Customers to offer something new", width=4),
+         kpi("current", cc, "customers", "tagged Referral current customer", "int", [],
+             [eq(f"{cc}.referral_tag", "Referral current customer")], "Current customers", 4),
+         kpi("previous", cc, "customers", "tagged Referral previous customer: win them back", "int", [],
+             [eq(f"{cc}.referral_tag", "Referral previous customer")], "Previous customers", 4)],
+        [text("The 10 biggest gaps", "Customers who buy the first product but not the second. The longer the "
+                                     "column, the more customers to offer it to")],
+        [gaps],
+        [text("Bought together", "Of the customers who buy the first product, the share who also buy the second")],
+        [text_table("pairs", cs, [("product_a", "They buy"), ("product_b", "Offer them")], "customers_a_not_b",
+                    everyone, 12, [("customers_a", "Buy the first", "int"), ("customers_both", "Buy both", "int"),
+                                   ("attach_rate_pct", "Also buy the second", "pct"),
+                                   ("customers_a_not_b", "Buy the first, not the second", "int")], desc=True)],
+        [text("What to offer each customer", "The product most often bought with what they already buy. Previous "
+                                             "customers are a reason to call them back")],
+        [text_table("offers", cc, [("customer_name", "Customer"), ("segment_name", "Segment"),
+                                   ("customer_type", "Type"), ("referral_tag", "Tag"), ("product_to_offer", "Offer"),
+                                   ("because_they_buy", "Because they buy")], "attach_rate_pct", [], 12,
+                    [("attach_rate_pct", "Bought together by", "pct")], desc=True, limit=25)],
+        [note("The 25 strongest offers. Your full list has an offer for every customer who is missing a product.")],
+    ]}
+
+
+def partners_report() -> dict[str, Any]:
+    """Expansion Blueprint: partners (reporting/superset/build_growth.py, partners)."""
+    pz = "partner_zip"
+
+    def kind(k: str) -> list[dict[str, Any]]:
+        return [eq(f"{pz}.partner_kind", k)]
+    top = [("potential_at_top_level", "Untapped revenue a year", "money"), ("customers", "Your customers there", "int"),
+           ("businesses", "Candidates", "int")]
+    return {"filters": [], "filter_cube": pz, "rows": [
+        [text("Partners: grow faster with other businesses",
+              "Strategic partners sell to the same customers; acquisition partners are wholesalers you could buy")],
+        [kpi("strategic", pz, "businesses", "same customers, products you don't sell", "int", [],
+             kind("Strategic partner"), "Strategic partner candidates", 4),
+         kpi("acquisition", pz, "businesses", "wholesalers you could buy", "int", [], kind("Acquisition partner"),
+             "Acquisition partner candidates", 4),
+         kpi("zips", pz, "zip_codes", "inside your radius", "int", [], title="Zip codes with candidates", width=4)],
+        [text("Who they are", "Businesses of each type inside your radius (US Census ZIP Code Business Patterns, "
+                              "latest year)", 6),
+         text("Where they are", "Darker = more candidates. Hover a zip code for its untapped revenue", 6)],
+        [text_table("types", "partner_type", [("partner_kind", "Kind"), ("official_name", "Official name (NAICS code)")],
+                    "businesses", [], 6, [("businesses", "Candidates", "int"),
+                                          ("businesses_in_top_10_zips", "In your 10 priority zip codes", "int")],
+                    desc=True),
+         {"key": "map", "type": "pins", "title": "", "width": 6, "height": 520, "cube": pz, "filters": [],
+          "shade": "businesses", "measures": [("businesses", "Candidates", "int"),
+                                              ("potential_at_top_level", "Untapped revenue a year", "money")],
+          "query": {"dimensions": [f"{pz}.{d}" for d in ("longitude", "latitude", "zip_code", "city", "state")],
+                    "measures": [f"{pz}.businesses", f"{pz}.potential_at_top_level"]}}],
+        [text("Where to look first", "Zip codes with the most untapped revenue at your top benchmark level come "
+                                     "first: a partner there brings you customers you don't reach yet")],
+        [text_table(f"top_{k}", pz, [("zip_label", "Zip code"), ("types", f"{label} (candidates)")],
+                    "priority_rank_min", kind(name), 6, top, limit=10)
+         for k, name, label in (("strategic", "Strategic partner", "Strategic partners"),
+                                ("acquisition", "Acquisition partner", "Acquisition partners"))],
+        [note("The Census counts businesses by type and zip code but does not name them. Names and contacts come "
+              "next, from public business listings, for the zip codes you choose.")],
+    ]}
+
+
 REPORTS: dict[str, Callable[[], dict[str, Any]]] = {
     "data-foundation-summary": foundation_report,
     "customer-atlas-summary": summary_report,
     "customer-atlas-geography": geography_report,
     "customer-atlas-radius": radius_report,
+    "customer-atlas-personas": personas_report,
+    "customer-atlas-cross-selling": cross_selling_report,
     "industry-competitors": competitors_report,
     "industry-standard": standard_report,
     "industry-share": share_report,
     "industry-penetration": penetration_report,
     "expansion-goal": goal_report,
     "expansion-path": path_report,
+    "expansion-partners": partners_report,
 }
 
 

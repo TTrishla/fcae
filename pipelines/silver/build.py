@@ -83,6 +83,12 @@ def channel_case(client: dict[str, Any]) -> str:
     return f"CASE {whens} END"
 
 
+def customer_type_expr(client: dict[str, Any]) -> str:
+    """The client's own customer type as received (trimmed, lower case), or NULL when the client has none."""
+    column = client["silver"].get("customer_type_column")
+    return f"NULLIF(lower(trim(b.{q(column)})), '')" if column else "CAST(NULL AS VARCHAR)"
+
+
 def client_locations_values(client: dict[str, Any]) -> str:
     rows = []
     for loc in client["client_locations"]:
@@ -135,6 +141,7 @@ def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tup
             rows_in = con.execute(f"SELECT count(*) FROM {bronze_table(client)}").fetchone()[0]
             run_sql_script(con, render_sql(settings, "silver/staged.sql", bronze_table=bronze_table(client),
                                            channel_case=channel_case(client), zcta_file=str(zcta),
+                                           customer_type=customer_type_expr(client),
                                            client_locations_values=client_locations_values(client)))
             con.execute("BEGIN TRANSACTION")
             in_tx = True

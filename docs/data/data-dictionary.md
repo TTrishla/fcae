@@ -58,6 +58,7 @@ One clean row per invoice line, after quality checks. Rejected rows are listed i
 | `customer_id` | VARCHAR |
 | `customer_name` | VARCHAR |
 | `customer_segment` | VARCHAR |
+| `customer_type` | VARCHAR |
 | `address_1` | VARCHAR |
 | `address_2` | VARCHAR |
 | `zipcode` | VARCHAR |
@@ -102,6 +103,7 @@ One row per customer who has a transaction.
 | `customer_id` | VARCHAR |
 | `customer_name` | VARCHAR |
 | `segment_key` | INTEGER |
+| `customer_type` | VARCHAR |
 | `location_key` | INTEGER |
 
 ## `gold_fcae_foodhub.dim_customer_segment`
@@ -299,6 +301,39 @@ Average revenue and customers per calendar month, with seasonal index; split by 
 | `avg_monthly_revenue` | DOUBLE |
 | `avg_monthly_customers` | DOUBLE |
 | `seasonal_index` | DOUBLE |
+
+### `vw_cross_selling`
+
+Cross-selling (BRD): one row per product pair and segment (`All` = both), last 3 years: buyers of A, of B, of both, the attach rate (% of A buyers who also buy B) and A buyers who do not buy B. No target or revenue figure.
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `segment_name` | VARCHAR |
+| `product_a` | VARCHAR |
+| `product_b` | VARCHAR |
+| `customers_a` | BIGINT |
+| `customers_b` | BIGINT |
+| `customers_both` | BIGINT |
+| `attach_rate_pct` | DOUBLE |
+| `customers_a_not_b` | BIGINT |
+
+### `vw_cross_selling_customer`
+
+The customer list behind cross-selling: each customer and a product they do not buy yet, with the product they buy that leads to it most often, and the referral tag from customer status (Referral current / previous customer).
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `customer_id` | VARCHAR |
+| `customer_name` | VARCHAR |
+| `segment_name` | VARCHAR |
+| `customer_type` | VARCHAR |
+| `customer_status` | VARCHAR |
+| `referral_tag` | VARCHAR |
+| `product_to_offer` | VARCHAR |
+| `because_they_buy` | VARCHAR |
+| `attach_rate_pct` | DOUBLE |
 
 ## Industry Analysis and Expansion Blueprint (`gold_fcae_foodhub`)
 
@@ -713,3 +748,155 @@ The chosen cities at the recommended coverage and level, year by year: revenue, 
 | `running_total` | DOUBLE |
 | `goal_revenue` | DOUBLE |
 | `goal_reached_year` | INTEGER |
+
+## Personas and partners (`gold_fcae_foodhub`)
+
+Built with the market tables and views. Ideal-customer rule: client config `personas.ideal_customer`; partner types: `market.partners`; who lives in each zip code: American Community Survey 2023 5-year (`fact_zip_profile`).
+
+### `dim_partner_type`
+
+Partner types from the client config: Strategic partner (same customers, complementary products) or Acquisition partner (a business the client could buy), with official NAICS names.
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `partner_type_key` | INTEGER |
+| `partner_kind` | VARCHAR |
+| `naics` | VARCHAR |
+| `official_name` | VARCHAR |
+
+### `fact_partner_count`
+
+Partner candidates per zip code inside each client location's radius (ZIP Code Business Patterns, latest year).
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `zip_code` | VARCHAR |
+| `partner_type_key` | INTEGER |
+| `year` | INTEGER |
+| `businesses` | INTEGER |
+
+### `fact_zip_profile`
+
+Who lives in each zip code area in any market area (ACS): median household income, median home value, occupied and owner households, median age, average household size. Census 'not available' codes are NULL.
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `zip_code` | VARCHAR |
+| `median_age` | DOUBLE |
+| `median_household_income` | DOUBLE |
+| `occupied_households` | DOUBLE |
+| `owner_households` | DOUBLE |
+| `avg_household_size` | DOUBLE |
+| `median_home_value` | DOUBLE |
+
+### `vw_ideal_customer`
+
+Personas step 1: every customer with revenue (3 years and last 12 months), purchase type, status, latest-year purchase pattern, top product, distance, rank share in the segment by revenue, and `is_ideal` (the config rule).
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `customer_id` | VARCHAR |
+| `customer_name` | VARCHAR |
+| `segment_name` | VARCHAR |
+| `customer_type` | VARCHAR |
+| `zip_code` | VARCHAR |
+| `distance_miles` | DOUBLE |
+| `revenue_3y` | DECIMAL(38,2) |
+| `revenue_12m` | DECIMAL(38,2) |
+| `purchase_type` | VARCHAR |
+| `customer_status` | VARCHAR |
+| `purchase_pattern` | VARCHAR |
+| `top_category` | VARCHAR |
+| `revenue_rank_share` | DOUBLE |
+| `revenue_rank_pct` | DOUBLE |
+| `is_ideal` | BOOLEAN |
+
+### `vw_persona`
+
+Personas: one row per segment. How the ideal customers buy (revenue share, revenue per customer vs all, pattern, top product, busiest month, distance), who they are (their customer types; the ACS profile of their zip codes next to every zip code in the radius), and a one-line description.
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `segment_name` | VARCHAR |
+| `customers` | BIGINT |
+| `ideal_customers` | BIGINT |
+| `ideal_revenue_share_pct` | DOUBLE |
+| `ideal_revenue_per_customer_12m` | DOUBLE |
+| `revenue_per_customer_12m` | DOUBLE |
+| `ideal_median_miles` | DOUBLE |
+| `median_miles` | DOUBLE |
+| `ideal_purchase_pattern` | VARCHAR |
+| `ideal_top_category` | VARCHAR |
+| `top_category_share_pct` | DOUBLE |
+| `busiest_month` | VARCHAR |
+| `ideal_customer_types` | VARCHAR |
+| `ideal_zip_income` | DOUBLE |
+| `area_zip_income` | DOUBLE |
+| `ideal_zip_home_value` | DOUBLE |
+| `area_zip_home_value` | DOUBLE |
+| `ideal_zip_owner_pct` | DOUBLE |
+| `area_zip_owner_pct` | DOUBLE |
+| `ideal_zip_age` | DOUBLE |
+| `area_zip_age` | DOUBLE |
+| `ideal_zip_household_size` | DOUBLE |
+| `area_zip_household_size` | DOUBLE |
+| `persona_text` | VARCHAR |
+
+### `vw_persona_story`
+
+The persona in words: one row per segment and section (In one line, How they buy, Who they are, Where they are, How to find more like them), every sentence built from `vw_persona` and `vw_ideal_customer`. Segment `All` holds the introduction (the ideal-customer rule in words).
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `segment_name` | VARCHAR |
+| `persona_name` | VARCHAR |
+| `section_order` | INTEGER |
+| `heading` | VARCHAR |
+| `body` | VARCHAR |
+
+### `vw_partner_zip`
+
+Partner candidates per zip code and kind inside the radius, with the zip code's centre, its potential at the top benchmark level, customers and ideal customers there; `priority_rank` puts the most underpenetrated zip codes first.
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `client_location_key` | INTEGER |
+| `client_location` | VARCHAR |
+| `partner_kind` | VARCHAR |
+| `zip_code` | VARCHAR |
+| `zip_label` | VARCHAR |
+| `city` | VARCHAR |
+| `state` | VARCHAR |
+| `latitude` | DOUBLE |
+| `longitude` | DOUBLE |
+| `distance_miles` | DOUBLE |
+| `businesses` | HUGEINT |
+| `types` | VARCHAR |
+| `potential_at_top_level` | DOUBLE |
+| `top_level` | VARCHAR |
+| `customers` | HUGEINT |
+| `ideal_customers` | BIGINT |
+| `priority_rank` | INTEGER |
+
+### `vw_partner_type`
+
+Partner candidates by type inside the radius: businesses, zip codes, and businesses in the ten highest-priority zip codes.
+
+| Column | Type |
+| --- | --- |
+| `client_name` | VARCHAR |
+| `partner_kind` | VARCHAR |
+| `partner_type_key` | INTEGER |
+| `naics` | VARCHAR |
+| `official_name` | VARCHAR |
+| `businesses` | HUGEINT |
+| `zip_codes` | BIGINT |
+| `businesses_in_top_10_zips` | HUGEINT |
+

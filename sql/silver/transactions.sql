@@ -28,6 +28,7 @@ SELECT
     a.customer_id,
     a.customer_name,
     a.customer_segment,
+    a.customer_type,
     a.address_1,
     a.address_2,
     a.zipcode,

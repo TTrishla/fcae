@@ -20,16 +20,17 @@ from pipelines.silver.build import bronze_table, silver_table, sql_str
 
 PIPELINE = "gold_build"
 ATLAS_VIEWS = ["vw_current_region_arc_cd", "vw_customer_new_vs_repeat", "vw_customer_purchase_frequency",
-               "vw_customer_year_revenue", "vw_seasonality"]
+               "vw_customer_year_revenue", "vw_seasonality", "vw_cross_selling", "vw_cross_selling_customer"]
 GEOGRAPHY_VIEWS = ["vw_customer_distance", "vw_distance_bands", "vw_customer_distance_band", "vw_customer_geography",
                    "vw_operating_radius"]
 MARKET_TABLES = ["dim_target_market_attribute", "fact_market_area_zip", "fact_household_income",
-                 "fact_target_market_count", "fact_competitor_count", "ref_industry_figure", "ref_household_spending"]
+                 "fact_target_market_count", "fact_competitor_count", "ref_industry_figure", "ref_household_spending",
+                 "dim_partner_type", "fact_partner_count", "fact_zip_profile"]
 MARKET_VIEWS = ["vw_benchmark_level_setting", "vw_revenue_per_customer", "vw_market_zip", "vw_penetration_zip",
                 "vw_benchmark_level", "vw_penetration_zip_level", "vw_penetration_band", "vw_potential_zip",
                 "vw_competitor_trend", "vw_competitor_change", "vw_competitor_zip", "vw_competitor_type",
                 "vw_industry_standard", "vw_market_share", "vw_share_scenario", "vw_expansion_city",
-                "vw_expansion_path"]
+                "vw_expansion_path", "vw_ideal_customer", "vw_persona", "vw_persona_story", "vw_partner_zip", "vw_partner_type"]
 FOUNDATION_VIEWS = ["vw_data_foundation_summary", "vw_data_checks", "vw_sample_upload"]  # for the website, exported as JSON
 GOLD_TABLES = ["dim_date", "dim_customer_segment", "dim_location", "dim_client_location", "dim_customer",
                "dim_product_services", "fact_transaction"]
@@ -72,7 +73,7 @@ def market_params(settings: Settings, client: dict[str, Any]) -> dict[str, str]:
     reference figures."""
     market, expansion = client["market"], client["expansion"]
     comp, ref = market["competitors"], figures(settings)
-    files = dict(zip(["zbp_file", "acs_file", "ec_file", "susb_file"], ensure_market_data(settings)))
+    files = dict(zip(["zbp_file", "acs_file", "ec_file", "susb_file", "acs_profile_file"], ensure_market_data(settings)))
     attributes = [(i, "b2b", t["type"], "ZIP Code Business Patterns", t["naics"], t["official_name"])
                   for i, t in enumerate(market["target_market"]["b2b"], 1)]
     b2c_start = len(attributes) + 1
@@ -86,6 +87,12 @@ def market_params(settings: Settings, client: dict[str, Any]) -> dict[str, str]:
     spending = [(c["bls_class"], col, c["food_at_home"], c["fruits_and_vegetables"])
                 for c in ref["bls_consumer_expenditure"]["income_classes"] for col in c["acs_columns"]]
     survey = ref["food_hub_survey"]
+    kinds = {"strategic": "Strategic partner", "acquisition": "Acquisition partner"}
+    partner_types = [(kinds[kind], t["naics"], t["official_name"])
+                     for kind in kinds for t in market.get("partners", {}).get(kind, [])]
+    ideal = client["personas"]["ideal_customer"]
+    if not 0 < float(ideal["top_revenue_share"]) <= 1:
+        raise ValueError("personas.ideal_customer.top_revenue_share must be in (0, 1]")
     params = {
         "client_name": client["display_name"].replace("'", "''"),
         "zcta_file": str(ensure_zip_centroids(settings)).replace("'", "''"),
@@ -112,6 +119,10 @@ def market_params(settings: Settings, client: dict[str, Any]) -> dict[str, str]:
         "rec_miles": f"{float(expansion['recommended']['miles']):g}", "rec_level": expansion["recommended"]["level"],
         "cmp_miles": f"{float(expansion['compare_at']['miles']):g}", "cmp_level": expansion["compare_at"]["level"],
         "scenario_values": values([(i, float(p)) for i, p in enumerate(market["share_scenarios_pct"], 1)]),
+        # (0, NULL...) keeps the VALUES list valid when the client has no partners; the SQL drops key 0
+        "partner_types_values": values([(i, *t) for i, t in enumerate(partner_types, 1)] or [(0, None, None, None)]),
+        "ideal_share": f"{float(ideal['top_revenue_share']):g}",
+        "ideal_purchase_type": str(ideal["purchase_type"]).replace("'", "''"),
     }
     return params
 

@@ -59,6 +59,17 @@ PAGES: dict[str, dict[str, Any]] = {
                                "subtitle": "How far your customers are from you, how dense they are, and where "
                                            "the revenue comes from.",
                                "slug": "customer-atlas-radius", "height": 2000},
+    "/customer-atlas/personas": {"group": "atlas", "tab": "Ideal customers",
+                                 "title": "Customer Atlas: your ideal customers", "step": "Step 3 · " + DEMO,
+                                 "subtitle": "Who your best customers are and how they buy, so you can find more "
+                                             "like them.",
+                                 "slug": "customer-atlas-personas", "height": 1500},
+    "/customer-atlas/cross-selling": {"group": "atlas", "tab": "Sell more",
+                                      "title": "Customer Atlas: sell more to the customers you have",
+                                      "step": "Step 3 · " + DEMO,
+                                      "subtitle": "What your customers buy together, and what to offer each of "
+                                                  "them next.",
+                                      "slug": "customer-atlas-cross-selling", "height": 2150},
     "/industry": {"nav": "Industry Analysis", "group": "industry", "tab": "Your competitors",
                   "title": "Industry Analysis: your competitors", "step": "Step 4 · " + DEMO,
                   "subtitle": "How many competitors are near you, how big they are, and whether they are growing.",
@@ -85,6 +96,11 @@ PAGES: dict[str, dict[str, Any]] = {
                         "title": "Expansion Blueprint: the 5-year path", "step": "Step 5 · " + DEMO,
                         "subtitle": "How much you cover, how deep you go, and the path to the goal year by year.",
                         "slug": "expansion-path", "height": 1950},
+    "/expansion/partners": {"group": "expansion", "tab": "Partners",
+                            "title": "Expansion Blueprint: partners", "step": "Step 5 · " + DEMO,
+                            "subtitle": "Strategic partners who sell to the same customers, wholesalers you could "
+                                        "buy, and where to look first.",
+                            "slug": "expansion-partners", "height": 1500},
 }
 DASHBOARDS = {page["slug"] for page in PAGES.values() if "slug" in page}  # slugs the website may embed
 FLOW = list(PAGES)  # Back / Next follow this order

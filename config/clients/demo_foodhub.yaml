@@ -67,6 +67,7 @@ silver:
   customer_segment_by_channel:   # b2b / b2c for now; finer segments later
     b2b: b2b
     b2c: b2c
+  customer_type_column: segment   # the client's own customer type (grocer, restaurant, school...), kept as received
 
 # Customer Atlas view settings (approved on the strategy approval form).
 atlas:
@@ -77,6 +78,13 @@ atlas:
   distance_bands:
     coverage_target: 0.85
     edges_miles: [1, 2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500]
+
+# Personas (BRD: segments and personas). Ideal customers are proposed from the data, then agreed with the
+# client on the strategy approval form: repeat buyers in the top share of their segment by revenue (last 3 years).
+personas:
+  ideal_customer:
+    top_revenue_share: 0.25
+    purchase_type: Repeat
 
 # Industry Analysis (approved on the strategy approval form, 2026-12-12). Public data only:
 # Census business and household counts per zip code, Economic Census, Statistics of US Businesses, BLS spending.
@@ -117,6 +125,24 @@ market:
       - {code: "02", label: "Small produce wholesaler (fewer than 5 staff)"}
       - {code: "03", label: "Produce wholesaler (5 to 9 staff)"}
   share_scenarios_pct: [0.05, 0.5, 1.0]   # what-if shares of the produce market, besides today and the food hub median
+  # Strategic partners (same customers, complementary products) and acquisition partners (businesses the client
+  # could buy): candidates counted per zip code inside the radius (ZIP Code Business Patterns), official NAICS titles.
+  # The client marks which candidates are worth approaching (strategy approval form).
+  partners:
+    strategic:
+      - {naics: "311811", official_name: Retail Bakeries}
+      - {naics: "311812", official_name: Commercial Bakeries}
+      - {naics: "311991", official_name: Perishable Prepared Food Manufacturing}
+      - {naics: "722320", official_name: Caterers}
+      - {naics: "445230", official_name: Fruit and Vegetable Retailers}
+      - {naics: "484220", official_name: "Specialized Freight (except Used Goods) Trucking, Local"}
+      - {naics: "493120", official_name: Refrigerated Warehousing and Storage}
+    acquisition:
+      - {naics: "424480", official_name: Fresh Fruit and Vegetable Merchant Wholesalers}
+      - {naics: "424410", official_name: General Line Grocery Merchant Wholesalers}
+      - {naics: "424430", official_name: "Dairy Product (except Dried or Canned) Merchant Wholesalers"}
+      - {naics: "424470", official_name: Meat and Meat Product Merchant Wholesalers}
+      - {naics: "424490", official_name: Other Grocery and Related Products Merchant Wholesalers}
 
 # Expansion Blueprint (wireframe approved 2026-12-12): reach the goal from new cities.
 expansion:
@@ -124,7 +150,7 @@ expansion:
   years: 5
   coverage_miles: [15, 20, 30, 40, 50]
   compare_at: {miles: 30, level: Remarkable}   # how the candidate cities are compared
-  recommended: {miles: 40, level: Great}
+  recommended: {miles: 30, level: Remarkable}
   cities:                   # candidate cities: centre = a downtown zip code
     - {city: Chicago IL, center_zip: "60602", chosen: true}
     - {city: Detroit MI, center_zip: "48226", chosen: true}

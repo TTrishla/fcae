@@ -183,3 +183,82 @@ SELECT
                             AS seasonal_index
 FROM averaged
 ORDER BY category, segment_name, month;
+
+-- Cross-selling (BRD vw_cross_selling): one row per product pair and segment ('All' = both), last 3 years.
+-- Customers buying A, how many also buy B, the attach rate, and customers who buy A but not B.
+-- No target or revenue figure is attached. Product = category (gold works on category only).
+CREATE OR REPLACE VIEW {gold}.vw_cross_selling AS
+WITH bounds AS (
+    SELECT max(d.date) AS as_of FROM {gold}.fact_transaction f JOIN {gold}.dim_date d USING (date_key)
+),
+bought AS (
+    SELECT DISTINCT s.segment_name, f.customer_key, p.category
+    FROM {gold}.fact_transaction f
+    JOIN {gold}.dim_date d USING (date_key)
+    JOIN {gold}.dim_product_services p USING (product_key)
+    JOIN {gold}.dim_customer c USING (customer_key)
+    JOIN {gold}.dim_customer_segment s USING (segment_key)
+    CROSS JOIN bounds b
+    WHERE f.amount > 0 AND d.date > b.as_of - INTERVAL 3 YEAR
+),
+per_segment AS (
+    SELECT segment_name, customer_key, category FROM bought
+    UNION ALL
+    SELECT DISTINCT 'All', customer_key, category FROM bought
+),
+buyers AS (
+    SELECT segment_name, category, count(*) AS customers FROM per_segment GROUP BY ALL
+),
+together AS (
+    SELECT a.segment_name, a.category AS product_a, b.category AS product_b, count(*) AS customers_both
+    FROM per_segment a
+    JOIN per_segment b ON b.segment_name = a.segment_name AND b.customer_key = a.customer_key
+                      AND b.category <> a.category
+    GROUP BY ALL
+)
+SELECT (SELECT any_value(client_name) FROM {gold}.dim_customer) AS client_name,
+       ba.segment_name, ba.category AS product_a, bb.category AS product_b,
+       ba.customers AS customers_a, bb.customers AS customers_b,
+       coalesce(t.customers_both, 0) AS customers_both,
+       round(100.0 * coalesce(t.customers_both, 0) / ba.customers, 1) AS attach_rate_pct,
+       ba.customers - coalesce(t.customers_both, 0) AS customers_a_not_b
+FROM buyers ba
+JOIN buyers bb ON bb.segment_name = ba.segment_name AND bb.category <> ba.category
+LEFT JOIN together t ON t.segment_name = ba.segment_name AND t.product_a = ba.category AND t.product_b = bb.category
+ORDER BY ba.segment_name, product_a, product_b;
+
+-- The customer list behind cross-selling: each customer and a product they do not buy yet, next to one they
+-- do (the product most often bought together with it). referral_tag from customer_status (BRD).
+CREATE OR REPLACE VIEW {gold}.vw_cross_selling_customer AS
+WITH bounds AS (
+    SELECT max(d.date) AS as_of FROM {gold}.fact_transaction f JOIN {gold}.dim_date d USING (date_key)
+),
+bought AS (
+    SELECT DISTINCT f.customer_key, p.category
+    FROM {gold}.fact_transaction f
+    JOIN {gold}.dim_date d USING (date_key)
+    JOIN {gold}.dim_product_services p USING (product_key)
+    CROSS JOIN bounds b
+    WHERE f.amount > 0 AND d.date > b.as_of - INTERVAL 3 YEAR
+),
+offers AS (
+    -- for each customer and product they do not buy: the product they buy that leads to it most often
+    SELECT b.customer_key, x.product_b AS product_to_offer,
+           arg_max(x.product_a, x.attach_rate_pct) AS because_they_buy,
+           max(x.attach_rate_pct) AS attach_rate_pct
+    FROM bought b
+    JOIN {gold}.dim_customer c USING (customer_key)
+    JOIN {gold}.dim_customer_segment s USING (segment_key)
+    JOIN {gold}.vw_cross_selling x ON x.segment_name = s.segment_name AND x.product_a = b.category
+    WHERE NOT EXISTS (SELECT 1 FROM bought o WHERE o.customer_key = b.customer_key AND o.category = x.product_b)
+    GROUP BY b.customer_key, x.product_b
+)
+SELECT c.client_name, c.customer_id, c.customer_name, s.segment_name, c.customer_type, n.customer_status,
+       CASE WHEN n.customer_status = 'Previous' THEN 'Referral previous customer'
+            ELSE 'Referral current customer' END AS referral_tag,
+       o.product_to_offer, o.because_they_buy, o.attach_rate_pct
+FROM offers o
+JOIN {gold}.dim_customer c USING (customer_key)
+JOIN {gold}.dim_customer_segment s USING (segment_key)
+JOIN {gold}.vw_customer_new_vs_repeat n ON n.customer_id = c.customer_id
+ORDER BY c.customer_id, o.attach_rate_pct DESC;

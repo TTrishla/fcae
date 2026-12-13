@@ -7,6 +7,8 @@ US Census public files (no key needed), cut down to what the active clients use 
 - acs_income.parquet: households by income per zip code area (American Community Survey, table B19001)
 - economic_census.parquet: wholesale businesses, sales and employees for the US, states and metro areas
 - susb.parquet: firms and sales by business size, per state and industry (Statistics of US Businesses)
+- acs_profile.parquet: who lives in each zip code area: median income, home value, owners, age, household size
+  (American Community Survey), for personas
 
 Figures no script can download (BLS spending, food hub survey) are in config/reference/industry_figures.yaml.
 Usage: python -m pipelines.reference.market [--force]
@@ -52,6 +54,7 @@ def client_naics(settings: Settings) -> dict[str, set[str]]:
             continue
         zbp |= {t["naics"] for t in market["target_market"]["b2b"]}
         zbp.add(market["competitors"]["zbp_naics"])
+        zbp |= {t["naics"] for kind in market.get("partners", {}).values() for t in kind}
         types |= {t["naics"] for t in market["competitors"]["types"]}
     return {"zbp": zbp, "types": types}
 
@@ -111,6 +114,25 @@ def build_acs(settings: Settings, con: duckdb.DuckDBPyConnection, work: Path) ->
         WHERE GEO_ID LIKE '860Z200US%'""", market_file(settings, "acs_income"))
 
 
+def acs_profile_tables(settings: Settings) -> list[str]:
+    return sorted({col.split("_")[0].lower() for col in settings.reference["market"]["acs_profile"]["columns"].values()})
+
+
+def build_acs_profile(settings: Settings, con: duckdb.DuckDBPyConnection, work: Path) -> None:
+    """One row per zip code area; one ACS summary file per table, joined on the zip code."""
+    cfg = settings.reference["market"]["acs_profile"]
+    selects = []
+    for table in acs_profile_tables(settings):
+        dat = download(cfg["url"].format(table=table), work / f"acs_{table}.dat")
+        cols = ", ".join(f"CASE WHEN TRY_CAST({col} AS DOUBLE) >= 0 THEN TRY_CAST({col} AS DOUBLE) END AS {name}"
+                         for name, col in cfg["columns"].items() if col.split("_")[0].lower() == table)
+        selects.append(f"""(SELECT right(GEO_ID, 5) AS zip_code, {cols}
+            FROM read_csv({path_sql(dat)}, delim = '|', header = true, all_varchar = true)
+            WHERE GEO_ID LIKE '860Z200US%') AS {table}""")
+    joined = selects[0] + "".join(f" FULL JOIN {s} USING (zip_code)" for s in selects[1:])
+    copy_out(con, f"SELECT * FROM {joined}", market_file(settings, "acs_profile"))
+
+
 def build_economic_census(settings: Settings, con: duckdb.DuckDBPyConnection, work: Path, types: set[str]) -> None:
     """US (geotype 01), states (02) and metro areas (08). Sales (RCPTOT) are in thousands of dollars;
     a flag in RCPTOT_F means the figure is withheld."""
@@ -146,8 +168,10 @@ def ensure_market_data(settings: Settings, force: bool = False) -> list[Path]:
     steps = [("zbp", lambda con, w: build_zbp(settings, con, w, naics["zbp"])),
              ("acs_income", lambda con, w: build_acs(settings, con, w)),
              ("economic_census", lambda con, w: build_economic_census(settings, con, w, naics["types"])),
-             ("susb", lambda con, w: build_susb(settings, con, w, naics["types"]))]
-    wanted = {"zbp": naics["zbp"], "acs_income": [], "economic_census": naics["types"], "susb": naics["types"]}
+             ("susb", lambda con, w: build_susb(settings, con, w, naics["types"])),
+             ("acs_profile", lambda con, w: build_acs_profile(settings, con, w))]
+    wanted = {"zbp": naics["zbp"], "acs_income": [], "economic_census": naics["types"], "susb": naics["types"],
+              "acs_profile": acs_profile_tables(settings)}
     con = duckdb.connect()
     for name, step in steps:
         path = market_file(settings, name)

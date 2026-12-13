@@ -1,9 +1,9 @@
 -- Industry Analysis and Expansion Blueprint: the market tables in gold, from public reference data
 -- (pipelines/reference/market.py) and the client config. Rebuilt on every gold run.
 -- dim_target_market_attribute / fact_target_market_count follow the BRD data model.
--- Placeholders: {gold}, {client_name}, files {zcta_file} {zbp_file} {acs_file} {ec_file} {susb_file},
+-- Placeholders: {gold}, {client_name}, files {zcta_file} {zbp_file} {acs_file} {ec_file} {susb_file} {acs_profile_file},
 -- VALUES lists {attributes_values} {acs_values} {cities_values} {competitor_types} {size_class_values}
--- {survey_values} {spending_values}, and {radius_miles} {city_max_miles} {zbp_year} {zbp_naics}
+-- {survey_values} {spending_values} {partner_types_values}, and {radius_miles} {city_max_miles} {zbp_year} {zbp_naics}
 -- {metro_geo_id} {state_code} {closest_naics}
 
 CREATE OR REPLACE TEMP VIEW market_zip_centres AS
@@ -108,3 +108,26 @@ CREATE OR REPLACE TABLE {gold}.ref_household_spending AS
 SELECT '{client_name}' AS client_name, bls_class, acs_column,
        CAST(food_at_home AS DOUBLE) AS food_at_home, CAST(fruits_and_vegetables AS DOUBLE) AS fruits_and_vegetables
 FROM (VALUES {spending_values}) AS s(bls_class, acs_column, food_at_home, fruits_and_vegetables);
+
+-- Partner types from the client config (market.partners): strategic partners serve the same customers with
+-- complementary products; acquisition partners are businesses the client could buy.
+CREATE OR REPLACE TABLE {gold}.dim_partner_type AS
+SELECT '{client_name}' AS client_name, CAST(partner_type_key AS INTEGER) AS partner_type_key, partner_kind,
+       naics, official_name
+FROM (VALUES {partner_types_values}) AS t(partner_type_key, partner_kind, naics, official_name)
+WHERE partner_type_key > 0;
+
+-- Partner candidates per zip code inside each client location's radius (ZIP Code Business Patterns, latest year).
+CREATE OR REPLACE TABLE {gold}.fact_partner_count AS
+SELECT '{client_name}' AS client_name, b.zip_code, t.partner_type_key, CAST(b.year AS INTEGER) AS year,
+       CAST(b.businesses AS INTEGER) AS businesses
+FROM read_parquet('{zbp_file}') b
+JOIN {gold}.dim_partner_type t ON t.naics = b.naics
+WHERE b.year = {zbp_year}
+  AND b.zip_code IN (SELECT zip_code FROM {gold}.fact_market_area_zip WHERE area_type = 'Client location');
+
+-- Who lives in each zip code area (American Community Survey): for personas.
+CREATE OR REPLACE TABLE {gold}.fact_zip_profile AS
+SELECT '{client_name}' AS client_name, a.*
+FROM read_parquet('{acs_profile_file}') a
+WHERE a.zip_code IN (SELECT DISTINCT zip_code FROM {gold}.fact_market_area_zip);
