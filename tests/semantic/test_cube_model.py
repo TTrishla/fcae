@@ -221,3 +221,63 @@ def test_top_order_breaks_ties_by_revenue(cube) -> None:
                  "order": {"customer_geography.top_order": "desc"}, "limit": 10})
     keys = [(int(r["customers"]), float(r["revenue"])) for r in rows]
     assert keys == sorted(keys, reverse=True) and len(keys) == 10
+
+
+# ---------- Industry Analysis and Expansion Blueprint (semantic/model/cubes/market.js)
+
+def test_penetration_cubes_match_gold(cube, db) -> None:
+    rows = cube({"measures": ["penetration_zip.customers", "penetration_zip.target_market",
+                              "penetration_zip.penetration_pct", "penetration_zip.zip_codes"],
+                 "dimensions": ["penetration_zip.segment_name", "penetration_zip.zip_group"]})
+    expected = {(s, g): (c, m, n) for s, g, c, m, n in db(
+        f"SELECT segment_name, zip_group, sum(customers), sum(target_market), count(*) "
+        f"FROM {G}.vw_penetration_zip GROUP BY ALL")}
+    assert {(r["segment_name"], r["zip_group"]) for r in rows} == set(expected)
+    for r in rows:
+        c, m, n = expected[(r["segment_name"], r["zip_group"])]
+        assert (int(r["customers"]), int(r["target_market"]), int(r["zip_codes"])) == (c, m, n)
+        if m:
+            assert float(r["penetration_pct"]) == pytest.approx(100 * c / m)
+    levels = cube({"measures": ["benchmark_level.penetration_pct"],
+                   "dimensions": ["benchmark_level.segment_name", "benchmark_level.level"]})
+    expected = {(s, l): p for s, l, p in db(f"SELECT segment_name, level, penetration_pct FROM {G}.vw_benchmark_level")}
+    assert {(r["segment_name"], r["level"]): pytest.approx(float(r["penetration_pct"])) for r in levels} == expected
+    bands = cube({"measures": ["penetration_band.penetration_pct", "penetration_band.average_benchmark_pct"],
+                  "dimensions": ["penetration_band.segment_name", "penetration_band.band_label"]})
+    expected = {(s, b): (p, a) for s, b, p, a in db(
+        f"SELECT segment_name, band_label, penetration_pct, average_benchmark_pct FROM {G}.vw_penetration_band")}
+    for r in bands:
+        p, a = expected[(r["segment_name"], r["band_label"])]
+        assert (float(r["penetration_pct"]), float(r["average_benchmark_pct"])) == pytest.approx((p, a))
+
+
+def test_potential_and_competitor_cubes_match_gold(cube, db) -> None:
+    rows = cube({"measures": ["potential_zip.potential"], "dimensions": ["potential_zip.level"]})
+    expected = dict(db(f"SELECT level, sum(potential) FROM {G}.vw_potential_zip GROUP BY 1"))
+    assert {r["level"]: pytest.approx(float(r["potential"])) for r in rows} == expected
+    trend = cube({"measures": ["competitor_trend.competitors"], "dimensions": ["competitor_trend.year_label"]})
+    assert {r["year_label"]: int(r["competitors"]) for r in trend} == dict(
+        db(f"SELECT year_label, sum(competitors) FROM {G}.vw_competitor_trend GROUP BY 1"))
+    types = cube({"measures": ["competitor_type.sales_per_business"], "dimensions": ["competitor_type.competitor_type"]})
+    expected = dict(db(f"SELECT competitor_type, sales_per_business FROM {G}.vw_competitor_type"))
+    assert {r["competitor_type"]: pytest.approx(float(r["sales_per_business"])) for r in types} == expected
+
+
+def test_standard_share_and_expansion_cubes_match_gold(cube, db) -> None:
+    gaps = cube({"measures": ["industry_standard.revenue", "industry_standard.gap_a_year"],
+                 "dimensions": ["industry_standard.standard"]})
+    expected = {s: (r, g) for s, r, g in db(f"SELECT standard, revenue, gap_a_year FROM {G}.vw_industry_standard")}
+    assert {r["standard"]: (float(r["revenue"]), float(r["gap_a_year"])) for r in gaps} == {
+        k: pytest.approx(v) for k, v in expected.items()}
+    share = cube({"measures": ["market_share.share_pct"], "dimensions": ["market_share.market"]})
+    expected = dict(db(f"SELECT market, share_pct FROM {G}.vw_market_share"))
+    assert {r["market"]: pytest.approx(float(r["share_pct"])) for r in share} == expected
+    cities = cube({"measures": ["expansion_city.five_year_revenue"], "dimensions": ["expansion_city.city"],
+                   "filters": [{"member": "expansion_city.is_recommended", "operator": "equals", "values": ["true"]}]})
+    expected = dict(db(f"SELECT city, five_year_revenue FROM {G}.vw_expansion_city WHERE is_recommended"))
+    assert {r["city"]: pytest.approx(float(r["five_year_revenue"])) for r in cities} == expected
+    path = cube({"measures": ["expansion_path.revenue", "expansion_path.running_total"],
+                 "dimensions": ["expansion_path.plan_year"], "order": {"expansion_path.plan_year": "asc"}})
+    expected = db(f"SELECT plan_year, sum(revenue), max(running_total) FROM {G}.vw_expansion_path GROUP BY 1 ORDER BY 1")
+    assert [(int(r["plan_year"]), float(r["revenue"]), float(r["running_total"])) for r in path] == [
+        (y, pytest.approx(v), pytest.approx(t)) for y, v, t in expected]
