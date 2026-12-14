@@ -23,7 +23,7 @@ from typing import Any
 
 from pipelines.check.upload import check_file
 from pipelines.common.config import home_story_file, load_clients, load_settings, website_export_file
-from website.story.home import NEXT_SCENE, render as render_story
+from website.story.home import PAGES as STORY_PAGES, STORY_BACK, render as render_story
 
 ROOT = Path(__file__).resolve().parent
 SUPERSET_API = os.environ.get("SUPERSET_URL", "http://127.0.0.1:8088")         # server -> Superset
@@ -37,7 +37,7 @@ DEMO = "Regional food hub (demo)"
 PAGES: dict[str, dict[str, Any]] = {
     "/": {"nav": "Home", "title": "FCAE: Foundation, Customer Atlas, Expansion", "step": "Home",
           "subtitle": "Know your customers, find where to grow next, and put a dollar figure on it.",
-          "body": "home.html", "story": True},  # the story (website/story/home.py) once make gold has run
+          "body": "home.html", "story": "home"},  # the story (website/story/home.py) once make gold has run
     "/check": {"nav": "Check your data", "title": "Check your data", "step": "Step 1",
                "subtitle": "Upload your transactions and see in seconds whether they are ready for reports.",
                "body": "check.html", "script": "check.js.html"},
@@ -103,8 +103,12 @@ PAGES: dict[str, dict[str, Any]] = {
                                         "buy, and where to look first.",
                             "slug": "expansion-partners", "height": 1500},
 }
+# The rest of the story, one page per product (website/story/home.py); outside the menu and Back / Next.
+for _key, _path, _title, *_ in STORY_PAGES[1:]:
+    PAGES[_path] = {"title": _title, "step": "Home", "story": _key, "body": "home.html",
+                    "subtitle": "Know your customers, find where to grow next, and put a dollar figure on it."}
 DASHBOARDS = {page["slug"] for page in PAGES.values() if "slug" in page}  # slugs the website may embed
-FLOW = list(PAGES)  # Back / Next follow this order
+FLOW = [p for p, v in PAGES.items() if not str(p).startswith("/story/")]  # Back / Next follow this order
 
 STATIC = {  # URL path -> (file, content type). Only these files are served.
     "/embedded-sdk.js": (ROOT / "node_modules/@superset-ui/embedded-sdk/bundle/index.js",
@@ -219,7 +223,20 @@ def book_call(text: str) -> str:
         template = "book_call_card.html" if match.group(1) else "book_call.html"
         return fill((ROOT / "pages" / template).read_text(),
                     {"BOOK_URL": html.escape(url), "BOOK_TEXT": html.escape(match.group(2))})
-    return re.sub(r"\{\{BOOK_CALL(_CARD)?:([^}]*)\}\}", section, text)
+    return re.sub(r"\{\{BOOK_CALL(_CARD)?:([^}]*)\}\}", section, text).replace("{{CALL_BUTTON}}", call_button())
+
+
+def call_button() -> str:
+    """A "Book a call" button: the booking page (contact.booking_url), or while there is none an email to
+    contact.email asking for a call; nothing if neither is set."""
+    contact = load_settings().contact
+    url, email = str(contact.get("booking_url") or "").strip(), str(contact.get("email") or "").strip()
+    if url.startswith("https://"):
+        return (f'<a class="btn" href="{html.escape(url)}" target="_blank" rel="noopener noreferrer">Book a call'
+                '<span class="visually-hidden"> (opens in a new tab)</span></a>')
+    if re.fullmatch(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", email):
+        return f'<a class="btn" href="mailto:{html.escape(email)}?subject=FCAE%3A%20book%20a%20call">Book a call</a>'
+    return ""
 
 
 def page_body(page: dict[str, Any], static: bool = False) -> str:
@@ -262,7 +279,9 @@ def render_page(path: str, base: str = "/", static: bool = False) -> str:
     if page.get("story"):
         story = home_story()
         if story is not None:
-            text = render_story(story, str(load_settings().contact.get("booking_url") or "").strip())
+            contact = load_settings().contact
+            text = render_story(story, str(contact.get("booking_url") or "").strip(), page["story"],
+                                str(contact.get("email") or "").strip())
             return text.replace('href="/', f'href="{base}') if base != "/" else text
     group = page.get("group")
     nav = "\n      ".join(link(p, v["nav"], p == path or (group is not None and v.get("group") == group))
@@ -272,6 +291,8 @@ def render_page(path: str, base: str = "/", static: bool = False) -> str:
         group_name = next(v["nav"] for v in PAGES.values() if v.get("group") == group and "nav" in v)
         tabs = f'<nav class="tabs" aria-label="{html.escape(group_name)}">' + "".join(
             link(p, v["tab"], p == path) for p, v in PAGES.items() if v.get("group") == group) + "</nav>"
+    if path not in FLOW:  # a story page before make gold: send the visitor Home
+        path, page, group = "/", PAGES["/"], None
     i = FLOW.index(path)
     back = (f'<a href="{FLOW[i - 1]}">← {html.escape(PAGES[FLOW[i - 1]].get("tab") or PAGES[FLOW[i - 1]]["nav"])}</a>'
             if i > 0 else "")
@@ -289,7 +310,7 @@ def render_page(path: str, base: str = "/", static: bool = False) -> str:
         "TITLE": html.escape(page["title"]), "SUBTITLE": html.escape(page["subtitle"]),
         "STEP": html.escape(page["step"]), "NAV": nav, "TABS": tabs, "BODY": page_body(page, static),
         "FLOW": f'<nav class="flow" aria-label="Pages">{back}{nxt}</nav>', "SCRIPTS": scripts,
-        "STORY_NEXT": json.dumps(NEXT_SCENE)})
+        "STORY_NEXT": json.dumps(STORY_BACK)})
     return text.replace('href="/', f'href="{base}') if base != "/" else text
 
 

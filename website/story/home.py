@@ -1,4 +1,6 @@
-"""The Home page told as a story: an illustrated town, chapter by chapter (scroll scenes that play on their own).
+"""The story told in an illustrated town, one page per step: Home (the problem), then one page for each product
+(Data Foundation, Customer Atlas, Industry Analysis, Expansion Blueprint), then Your turn. Each scene fades in
+once as it comes into view and then stays still; the visitor moves on with Back / Next.
 
 Every number comes from the gold export home_story.json (sql/gold/story_views.sql, written by make gold);
 this module only formats and draws. render(story, book_url) returns the whole page.
@@ -21,11 +23,12 @@ WORDS = {1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Sev
 class Facts:
     """The story's numbers and words (home_story.json), with the formats the story uses."""
 
-    def __init__(self, story: dict[str, Any], book_url: str = "") -> None:
+    def __init__(self, story: dict[str, Any], book_url: str = "", email: str = "") -> None:
         self.facts, self.points = story["facts"], story["points"]
         self.name, self.city = story["client_name"], story.get("city", "")
         self.radius = story.get("radius_miles")
         self.book_url = book_url if book_url.startswith("https://") else ""  # only a real booking page
+        self.email = email if re.fullmatch(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", email or "") else ""  # only a real address
 
     def n(self, key: str) -> float:
         return float(self.facts[key])
@@ -44,6 +47,14 @@ class Facts:
 
     def city_name(self, k: int) -> str:
         return html.escape(str(self.facts[f"city_{k}_name"]).rsplit(" ", 1)[0])  # "Chicago IL" -> "Chicago"
+
+    def write_to_us(self) -> str:
+        """The last page's ask: email us your use case, or nothing while no address is set (contact.email)."""
+        if not self.email:
+            return ""
+        e = html.escape(self.email)
+        return (f'<p class="mail">Tell us what you want to solve: send us an email with your use case at '
+                f'<a href="mailto:{e}?subject=FCAE%3A%20my%20use%20case">{e}</a></p>')
 
     def book(self, cls: str = "btn line") -> str:
         """The Book a call button, or nothing while no booking page is set (contact.booking_url)."""
@@ -96,7 +107,10 @@ CHARTS: dict[str, tuple[str, list[tuple[str, str]]]] = {
     "s6": ("s7", [("Your competitors", "/industry"), ("Your share of the market", "/industry/share"),
                   ("Industry standard", "/industry/standard"), ("Room to grow at home", "/industry/penetration")]),
 }
-NEXT_SCENE = {"s5b": "your ideal customers", "s6": "the industry", "s7": "partners"}  # the scene a report returns to
+# The story page (and scene) a report returns to, and how "Back to the story" names it. Paths have no leading
+# slash: website/layout.html puts the site address in front.
+STORY_BACK = {"s5b": ("story/customer-atlas#s5b", "your ideal customers"), "s6": ("story/industry#s6", "the industry"),
+              "s7": ("story/expansion#s7", "expansion")}
 
 
 def charts(sid: str, dark: bool = False) -> str:
@@ -109,7 +123,8 @@ def charts(sid: str, dark: bool = False) -> str:
 
 
 def scene(sid: str, vh: int, inner: str, bg: str = "#fff", cls: str = "") -> str:
-    return (f'<section class="scene {cls}" id="{sid}" style="height:{vh}vh;background:{bg}">'
+    """One scene: a full-screen panel (vh is kept from the scroll version and no longer used)."""
+    return (f'<section class="scene {cls}" id="{sid}" style="background:{bg}">'
             f'<div class="pin">{inner}</div></section>')
 
 
@@ -379,9 +394,10 @@ def s8(f: Facts) -> str:
 def s9(f: Facts) -> str:
     b = cloud(120, 70) + cloud(520, 50, 1.2) + town_static(lit=True, truck_x=1000)
     badges = '<div class="badges">' + "".join(f'<span class="a pop" data-at="{.05 + k*.08}">✓ {n}</span>' for k, n in enumerate(["Foundation", "Customer Atlas", "Industry", "Expansion"])) + "</div>"
-    t = badges + text("Your turn", "That was their story. What is yours?", "Check your data for free, or talk to us about your growth plan.", (.3, .35, .45))
-    t += H_("div", '<a class="btn solid" href="/check">Check your data</a><a class="btn line" href="/data-foundation">See the full report</a>' + f.book() + '<span class="small">Free check. Your file never leaves your computer.</span>', .55, "up",
-            'id="book-call"' if f.book_url else "").replace('class="a up"', 'class="a up btns"')
+    t = badges + text("Your turn", "That was their story. What is yours?", "Check your data for free, or email us about your growth plan.", (.3, .35, .45))
+    t += H_("div", '<a class="btn solid" href="/check">Check your data</a><a class="btn line" href="/data-foundation">See the full report</a>'
+            '<span class="small">Free check. Your file never leaves your computer.</span>', .55, "up").replace('class="a up"', 'class="a up btns"')
+    t += H_("div", f.write_to_us(), .6, "up", 'id="write-to-us"') if f.email else ""
     t += H_("div", "<span><b>1</b> Check your data</span><span><b>2</b> We talk, you approve the plan</span><span><b>3</b> You get your growth plan</span>", .65, "up").replace('class="a up"', 'class="a up steps"')
     t += H_("p", "The full report: every chart and number for this demo business, from Data Foundation to Expansion.", .75, "up").replace('class="a up"', 'class="a up lede"')
     return scene("s9", 180, f'<div class="txt center">{t}</div>' + art(b, "Sunset over the town", "#FDBA74", "#FDE68A"), "linear-gradient(180deg,#FFF7ED,#fff)")
@@ -393,10 +409,14 @@ header{position:fixed;top:0;left:0;right:0;z-index:10;background:rgba(255,255,25
 header .logo{font-weight:800;font-size:20px;letter-spacing:.04em;color:#1D4ED8;text-decoration:none}
 header nav{display:flex;gap:8px;flex:1}header nav a{flex:1;display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#5B6270;text-decoration:none}
 header nav a i{height:4px;border-radius:2px;background:#E3E6EB;overflow:hidden;display:block}header nav a i b{display:block;height:100%;background:#1D4ED8;width:0}
+header nav a.done i b{width:100%}
+.storynav{position:fixed;right:16px;bottom:14px;z-index:20;display:flex;gap:8px}
+.storynav a{display:inline-flex;align-items:center;min-height:42px;padding:0 18px;border-radius:999px;font-size:15px;font-weight:700;text-decoration:none;box-shadow:0 4px 12px rgba(15,23,42,.14)}
+.storynav .prev{background:#fff;color:#1E3A8A;border:1px solid #C9CED6}.storynav .next{background:#1D4ED8;color:#fff}
 html{scroll-behavior:auto}header nav a.cur{color:#991B1B}header .skip{font-size:14px;font-weight:700;color:#1D4ED8;text-decoration:none;white-space:nowrap}
 .btn{display:inline-flex;align-items:center;min-height:46px;padding:0 22px;border-radius:999px;font-size:16px;font-weight:700;text-decoration:none}
 .btn.solid{background:#1D4ED8;color:#fff}.btn.line{background:#fff;color:#1D4ED8;border:2px solid #1D4ED8}
-.scene{position:relative}.pin{position:sticky;top:0;height:100vh;padding:84px 6vw 2vh;display:flex;flex-direction:column;gap:1.4vh;overflow:hidden}
+.scene{position:relative;--p:1}.pin{position:relative;height:100vh;padding:84px 6vw 2vh;display:flex;flex-direction:column;gap:1.4vh;overflow:hidden}
 .txt{display:flex;flex-direction:column;gap:1.2vh;max-width:1100px}.txt.center{align-items:center;text-align:center;margin:0 auto}
 .art{width:100%;flex:1;min-height:0;display:block;border-radius:22px;overflow:hidden}
 .kicker{font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#991B1B}.kicker.dark{color:#FCA5A5}
@@ -422,7 +442,7 @@ html{scroll-behavior:auto}header nav a.cur{color:#991B1B}header .skip{font-size:
 .legend i{display:inline-block;width:10px;height:10px;background:#1E3A8A}.legend i.dt{border-radius:50%;background:#60A5FA}
 .cust.b2b rect{fill:#1E3A8A}.cust.b2c circle:not(.pulse){fill:#60A5FA}.cust rect,.cust circle{stroke:#fff;stroke-width:1.5;transition:fill .6s}
 .pulse{fill:none!important;stroke:#1D4ED8!important;stroke-width:2;transform-box:fill-box;transform-origin:center;animation:pulse 2.2s ease-out infinite;opacity:0}
-.a.on .pulse{opacity:1}@keyframes pulse{0%{transform:scale(1);opacity:.7}100%{transform:scale(3.4);opacity:0}}
+.pulse{display:none}@keyframes pulse{0%{transform:scale(1);opacity:.7}100%{transform:scale(3.4);opacity:0}}
 .stat.on .cust.Current rect,.stat.on .cust.Current circle:not(.pulse){fill:#1E3A8A}.stat.on .cust.New rect,.stat.on .cust.New circle:not(.pulse){fill:#38BDF8}
 .stat.on .cust.Previous rect,.stat.on .cust.Previous circle:not(.pulse){fill:#991B1B}.stat{opacity:1}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{flex:1;min-width:150px;background:#fff;border:1px solid #DBEAFE;border-radius:14px;padding:10px 14px;font-size:14px;color:#344054}
@@ -449,6 +469,7 @@ html{scroll-behavior:auto}header nav a.cur{color:#991B1B}header .skip{font-size:
 .acts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.act{border:1px solid #E3E6EB;border-top:4px solid;border-radius:12px;padding:10px 14px;font-size:14px;display:flex;flex-direction:column;gap:2px}
 .act b{font-size:12px;letter-spacing:.08em;text-transform:uppercase}
 .badges{display:flex;gap:10px}.badges span{background:#DCFCE7;color:#166534;font-weight:800;font-size:13px;border-radius:999px;padding:6px 12px}
+.mail{margin:0;font-size:17px;color:#344054}.mail a{color:#1D4ED8;font-weight:700}
 .steps{display:flex;gap:26px;font-size:15px;color:#344054}.steps b{color:#1D4ED8}.more{font-size:17px;font-weight:700;color:#1D4ED8;text-decoration:none}
 .note{position:fixed;right:16px;bottom:14px;z-index:20;cursor:pointer;font-family:inherit;background:#fff;color:#1E3A8A;border:1px solid #C9CED6;border-radius:999px;padding:8px 14px;font-size:13px;font-weight:700;box-shadow:0 4px 12px rgba(15,23,42,.12)}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -460,77 +481,63 @@ main{padding-top:52px}.scene{height:auto!important}.pin{position:relative;height
 .two{grid-template-columns:1fr;gap:18px}.map{max-height:none}.art{flex:none;height:auto;border-radius:14px}
 .nums{gap:22px}.acts{grid-template-columns:1fr 1fr}.col{width:auto;flex:1}.peer{flex-wrap:wrap}
 .steps{flex-direction:column;gap:8px}.badges{flex-wrap:wrap}.cue-truck{display:none}.pcards{flex-direction:column}.pcard{min-width:0;flex:none}.picon{width:64px}
-.ctabox{padding:12px 14px}.legend{position:static;margin-top:8px;flex-wrap:wrap}
+.ctabox{padding:12px 14px}.storynav{left:12px;right:12px;justify-content:space-between}.storynav a{font-size:14px;padding:0 14px}.legend{position:static;margin-top:8px;flex-wrap:wrap}
 }
 @media (prefers-reduced-motion: reduce){.a{opacity:1!important;transform:none!important;transition:none}.pulse,.cue-truck{animation:none}}
 """
 
 JS = r"""
-const scenes=[...document.querySelectorAll('.scene')];
-const chapters={s4:0,s5:1,s5b:1,s6:2,s7:3,s8:3};
+// Each scene fades in once as it comes into view (its pieces in their order), then stays still.
 function fmt(v,el){const d=+el.dataset.dec;return el.dataset.pre+v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})+el.dataset.suf}
 function run(el,now){if(el.dataset.done)return;el.dataset.done=1;const to=+el.dataset.to,t0=performance.now(),dur=now?0:650;
  (function f(t){const k=dur?Math.min(1,(t-t0)/dur):1,e=1-Math.pow(1-k,3);el.textContent=fmt(to*e,el);if(k<1)requestAnimationFrame(f)})(t0)}
-// A scene plays once. When it has run to its end (or the visitor reaches the end of the page) it stays as
-// its final picture: scrolling back up or down no longer changes it. Remembered for this tab, so coming back
-// from a report the scenes already seen stay still and the next one plays. Play at the end starts afresh.
-const KEY='fcaePlayed';let played=new Set();try{played=new Set(JSON.parse(sessionStorage.getItem(KEY)||'[]'))}catch(e){}
-function save(){try{sessionStorage.setItem(KEY,JSON.stringify([...played]))}catch(e){}}
-function finish(s,now){s.style.setProperty('--p','1');s.classList.add('played');
- s.querySelectorAll('[data-at]').forEach(el=>{const on=el.dataset.off===undefined;el.classList.toggle('on',on);if(on)el.querySelectorAll('.count').forEach(c=>run(c,now))})}
-scenes.forEach(s=>{if(played.has(s.id))finish(s,true)});
-function replay(){played.clear();save();scenes.forEach(s=>{s.classList.remove('played');
- s.querySelectorAll('[data-at]').forEach(el=>el.classList.remove('on'));
- s.querySelectorAll('.count').forEach(c=>{delete c.dataset.done;c.textContent=fmt(0,c)})})}
-function tick(){const vh=innerHeight,narrow=innerWidth<=700;let cur=null;
- const end=innerHeight+scrollY>=document.documentElement.scrollHeight-2;
- for(const s of scenes){const r=s.getBoundingClientRect();const span=Math.max(1,r.height-vh);let p=Math.min(1,Math.max(0,-r.top/span));
-  if(r.top>vh*.6)p=0; if(narrow)p=r.top<vh*.85?1:0; // small screens: a scene plays whole as it comes into view
-  if(r.top<=vh*.5&&r.bottom>vh*.5)cur=s;
-  if(played.has(s.id))continue;
-  if(p>=1||end){played.add(s.id);save();finish(s,false);continue}
-  s.style.setProperty('--p',p.toFixed(4));
-  s.querySelectorAll('[data-at]').forEach(el=>{const on=p>=+el.dataset.at&&(el.dataset.off===undefined||p<+el.dataset.off)&&r.top<vh*(narrow?.85:.6);
-   el.classList.toggle('on',on);if(on)el.querySelectorAll('.count').forEach(run)});}
- const nav=[...document.querySelectorAll('header nav a')];nav.forEach(a=>a.classList.remove('cur'));
- const order=['s4','s5','s6','s7','s8'];
- nav.forEach((a,i)=>{const ids=Object.keys(chapters).filter(k=>chapters[k]===i);let fill=0;
-  ids.forEach(id=>{const s=document.getElementById(id),r=s.getBoundingClientRect();const p=Math.min(1,Math.max(0,(vh-r.top)/(r.height)));fill+=p/ids.length});
-  a.querySelector('b').style.width=(fill*100)+'%';if(cur&&chapters[cur.id]===i)a.classList.add('cur')});}
-addEventListener('scroll',tick,{passive:true});addEventListener('resize',tick);
-const q=new URLSearchParams(location.search);if(q.get('y'))scrollTo(0,+q.get('y'));
-// Back from a report (/#<scene>): land on that scene and play on from there.
-try{sessionStorage.removeItem('fcaeStory')}catch(e){}
-const target=location.hash&&document.getElementById(location.hash.slice(1));if(target)scrollTo(0,target.offsetTop);tick();
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function show(s){s.querySelectorAll('[data-at]').forEach(el=>{if(el.dataset.off!==undefined)return;  // pieces that only led into the next one
+ const go=()=>{el.classList.add('on');el.querySelectorAll('.count').forEach(c=>run(c,still))};still?go():setTimeout(go,+el.dataset.at*1400)})}
+const scenes=[...document.querySelectorAll('.scene')];
+if('IntersectionObserver' in window){const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){io.unobserve(e.target);show(e.target)}}),{threshold:.2});
+ scenes.forEach(s=>io.observe(s))}else scenes.forEach(show);
+try{sessionStorage.removeItem('fcaeStory')}catch(e){}  // back in the story: forget the report it came from
 document.querySelectorAll('.chartlink').forEach(a=>a.addEventListener('click',()=>{try{sessionStorage.setItem('fcaeStory',a.dataset.story)}catch(e){}}));
-// Autoplay: the story moves on its own; a visitor's own scroll pauses it.
-const btn=document.getElementById('play');let playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,y=scrollY,last=null,hold=performance.now()+1000;
-const SPEED=380; // pixels a second: about 51 seconds for the whole story
-function setPlay(v){playing=v;btn.textContent=v?'❚❚ Pause':'▶ Play';if(v){y=scrollY;last=null;
-  if(innerHeight+scrollY>=document.documentElement.scrollHeight-2){replay();y=0;scrollTo(0,0)}}}
-function step(t){if(playing&&t>hold){if(Math.abs(scrollY-y)>3)y=scrollY; // the page moved by itself (a link, back button)
-  if(last!==null){y+= SPEED*(t-last)/1000;scrollTo(0,y);
-   if(innerHeight+scrollY>=document.documentElement.scrollHeight-2)setPlay(false)}last=t}else last=null;requestAnimationFrame(step)}
-btn.textContent=playing?'❚❚ Pause':'▶ Play';
-requestAnimationFrame(step);
-btn.addEventListener('click',()=>setPlay(!playing));
-['wheel','touchstart','keydown'].forEach(ev=>addEventListener(ev,e=>{if(e.target!==btn&&playing)setPlay(false)},{passive:true}));
-document.querySelectorAll('header a').forEach(a=>a.addEventListener('click',()=>{setTimeout(()=>{y=scrollY;last=null},50)}));
 """
 
 
-def render(story: dict[str, Any], book_url: str = "") -> str:
-    """The whole Home page: header with chapter progress, the ten scenes, the Pause / Play button."""
+# The story pages, in order: (key, path, page title, header chapter, Next button, scenes).
+PAGES = [
+    ("home", "/", "FCAE: Foundation, Customer Atlas, Expansion", None, "Data Foundation solves this", (s1, s2, s3)),
+    ("data-foundation", "/story/data-foundation", "Data Foundation: the story", "1 · Foundation", "Next: Customer Atlas", (s4,)),
+    ("customer-atlas", "/story/customer-atlas", "Customer Atlas: the story", "2 · Customer Atlas", "Next: Industry Analysis", (s5, s5b)),
+    ("industry", "/story/industry", "Industry Analysis: the story", "3 · Industry", "Next: Expansion Blueprint", (s6,)),
+    ("expansion", "/story/expansion", "Expansion Blueprint: the story", "4 · Expansion", "Next: your turn", (s7, s8)),
+    ("your-turn", "/story/your-turn", "Your turn: what is your story?", None, None, (s9,)),
+]
+PATHS = {key: path for key, path, *_ in PAGES}
+
+
+def render(story: dict[str, Any], book_url: str = "", part: str = "home", email: str = "") -> str:
+    """One story page: header with the four chapters, its scenes, and Back / Next."""
     random.seed(4)  # the same scatter and stars on every build
-    f = Facts(story, book_url)
-    nav = "".join(f'<a href="#{sid}">{n}<i><b></b></i></a>' for sid, n in [("s4", "1 · Foundation"), ("s5", "2 · Customer Atlas"), ("s6", "3 · Industry"), ("s7", "4 · Expansion")])
+    f = Facts(story, book_url, email)
+    keys = [k for k, *_ in PAGES]
+    i = keys.index(part)
+    _, _, title, _, next_label, scenes = PAGES[i]
+    chapters = [(k, p, ch) for k, p, _, ch, _, _ in PAGES if ch]
+    nav = "".join(f'<a href="{p}"{" class=\"cur done\" aria-current=\"page\"" if k == part else (" class=\"done\"" if keys.index(k) < i else "")}>{ch}<i><b></b></i></a>'
+                  for k, p, ch in chapters)
     header = ('<header><a class="logo" href="/">FCAE</a><nav aria-label="Story chapters">' + nav + '</nav>'
-              '<a class="skip" href="#s9">Skip to the end →</a><a class="skip" href="/data-foundation">Demo report</a>'
+              '<a class="skip" href="/story/your-turn">Skip to the end →</a><a class="skip" href="/data-foundation">Demo report</a>'
               '<a class="btn solid" href="/check" style="min-height:40px;font-size:15px">Check your data</a></header>')
-    body = "".join(s(f) for s in (s1, s2, s3, s4, s5, s5b, s6, s7, s8, s9))
+    # random scatter (map, stars) is drawn in story order, so every page draws the scenes before it too
+    drawn = {}
+    for k, *_, sc in PAGES[:i + 1]:
+        for fn in sc:
+            drawn[fn] = fn(f)
+    body = "".join(drawn[fn] for fn in scenes)
+    prev = f'<a class="prev" href="{PAGES[i - 1][1]}">← Back</a>' if i > 0 else ""
+    nxt = f'<a class="next" href="{PAGES[i + 1][1]}">{next_label} →</a>' if next_label else ""
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>FCAE: Foundation, Customer Atlas, Expansion</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">'
+            f'<title>{html.escape(title)}</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">'
             f'<style>{CSS}</style></head><body>{header}<main>{body}</main>'
-            f'<footer style="padding:28px 6vw;font-size:13px;color:#98A2B3">FCAE · Foundation, Customer Atlas, Expansion. Demo data: {html.escape(f.name)} is a fictional business.</footer>'
-            '<button id="play" class="note" type="button">❚❚ Pause</button>'
+            f'<footer style="padding:28px 6vw 80px;font-size:13px;color:#98A2B3">FCAE · Foundation, Customer Atlas, Expansion. Demo data: {html.escape(f.name)} is a fictional business.</footer>'
+            f'<nav class="storynav" aria-label="Story">{prev}{nxt}</nav>'
             f'<script>{JS}</script></body></html>')
