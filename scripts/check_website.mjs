@@ -200,60 +200,42 @@ async function checkEmbeddedDashboard(page) {
 }
 
 async function checkStory(page) {
-  const play = await evaluate(`(async () => {
-    const b = document.getElementById('play'); if (!b) return 'no Pause / Play button';
-    const before = b.textContent; b.click(); await new Promise(r => setTimeout(r, 300));
-    const after = b.textContent; b.click(); await new Promise(r => setTimeout(r, 300));
-    return before !== after ? '' : 'Pause / Play does not change';
-  })()`);
-  if (play) problem(page, play);
-  // Pause, jump to each chapter and check its pieces show; the counters reach their numbers.
-  await evaluate(`document.getElementById('play').textContent.includes('Pause') && document.getElementById('play').click()`);
+  // Each scene fades in once as it comes into view, then stays still: every piece shows, every counter
+  // reaches its number, and scrolling up and down changes nothing. Back / Next take the visitor on.
   const scenes = await evaluate(`[...document.querySelectorAll('.scene')].map(s => s.id)`);
+  const look = (id) => evaluate(`(() => { const s = document.getElementById('${id}');
+    const pieces = [...s.querySelectorAll('[data-at]')].filter(e => e.dataset.off === undefined);
+    return {missing: pieces.filter(e => !e.classList.contains('on')).length, all: pieces.length,
+      sign: pieces.map(e => e.classList.contains('on') ? 1 : 0).join('') + '|' + [...s.querySelectorAll('.count')].map(c => c.textContent).join(','),
+      zero: [...s.querySelectorAll('.count')].filter(c => /^\\D*0\\D*$/.test(c.textContent)).length}; })()`);
   for (const id of scenes) {
-    await evaluate(`(() => { const s = document.getElementById('${id}'); scrollTo(0, s.offsetTop + 0.95 * Math.max(0, s.offsetHeight - innerHeight)); dispatchEvent(new Event('scroll')); })()`);
-    await sleep(1300);
-    const r = await evaluate(`(() => { const s = document.getElementById('${id}');
-      const shown = s.querySelectorAll('[data-at].on').length, all = s.querySelectorAll('[data-at]').length;
-      const zero = [...s.querySelectorAll('.count')].filter(c => c.closest('.on') && /^\\D*0\\D*$/.test(c.textContent)).length;
-      return {shown, all, zero}; })()`);
-    if (r.all && r.shown === 0) problem(page, `scene ${id}: nothing appears`);
+    await evaluate(`document.getElementById('${id}').scrollIntoView()`);
+    await sleep(2200);
+    const r = await look(id);
+    if (r.all && r.missing) problem(page, `scene ${id}: ${r.missing} of ${r.all} pieces do not show`);
     if (r.zero) problem(page, `scene ${id}: ${r.zero} counter(s) stay at 0`);
   }
-  // Once the visitor has reached the end, every scene stays as its final picture: scrolling up and down
-  // changes nothing (no piece appears or hides, nothing moves, every counter shows its number).
-  await evaluate(`(() => { scrollTo(0, document.documentElement.scrollHeight); dispatchEvent(new Event('scroll')); })()`);
-  await sleep(1500);
-  const look = (id) => evaluate(`(() => { const s = document.getElementById('${id}');
-    return [...s.querySelectorAll('[data-at]')].map(e => e.classList.contains('on') ? 1 : 0).join('') + '|' + getComputedStyle(s).getPropertyValue('--p').trim()
-      + '|' + [...s.querySelectorAll('.count')].map(c => c.textContent).join(','); })()`);
   for (const id of scenes) {
     const seen = [];
-    for (const at of [0.9, 0.1, 0.5]) {
-      await evaluate(`(() => { const s = document.getElementById('${id}'); scrollTo(0, s.offsetTop + ${at} * Math.max(0, s.offsetHeight - innerHeight)); dispatchEvent(new Event('scroll')); })()`);
-      await sleep(400);
-      seen.push(await look(id));
+    for (const y of [0, 1, 0.5]) {
+      await evaluate(`scrollTo(0, ${y} * (document.documentElement.scrollHeight - innerHeight))`);
+      await sleep(300);
+      seen.push((await look(id)).sign);
     }
-    if (new Set(seen).size > 1) problem(page, `scene ${id}: changes when scrolled back after the end (${seen.join(" / ")})`);
-    const [, prog, counts] = seen[0].split("|");
-    if (prog !== "1") problem(page, `scene ${id}: not at its final picture after the end (progress ${prog})`);
-    if (counts.split(",").some((c) => c && /^\D*0\D*$/.test(c))) problem(page, `scene ${id}: a counter shows 0 after the end (${counts})`);
+    if (new Set(seen).size > 1) problem(page, `scene ${id}: changes when scrolled up and down`);
   }
-  // Play at the end starts the story again, with its animations.
-  await evaluate(`(() => { scrollTo(0, document.documentElement.scrollHeight); dispatchEvent(new Event('scroll')); })()`);
-  await sleep(500);
-  await evaluate(`document.getElementById('play').click()`);
-  await sleep(800);
-  const again = await evaluate(`(() => { const b = document.getElementById('play'); const r = {y: scrollY, played: document.querySelectorAll('.scene.played').length}; b.click(); return r; })()`);
-  if (again.y > 2000 || again.played > 2) problem(page, `Play at the end does not start the story again (at ${again.y}, ${again.played} scenes still fixed)`);
-  console.log(`  story: ${scenes.length} scenes, Pause / Play, still after the end, Play starts again`);
+  if (await evaluate(`!!document.getElementById('play') || getComputedStyle(document.querySelector('.pin')).position === 'sticky'`))
+    problem(page, "the story still plays on scroll");
+  const nav = await evaluate(`[...document.querySelectorAll('.storynav a')].map(a => a.className + ': ' + a.innerText.trim())`);
+  if (!nav.length) problem(page, "no Back / Next buttons");
+  console.log(`  story: ${scenes.join(", ")} shown and still; ${nav.join(" · ")}`);
 }
 
 // Chapters 2 and 3: every "See the chart" link opens its report with "Back to the story", and that link
 // lands on the next scene (and the story plays on from there, not from the top).
 async function checkStoryRoundTrip(page, home) {
   const links = await evaluate(`[...document.querySelectorAll('.chartlink')].map(a => ({abs: a.href, text: a.innerText.trim(), back: a.dataset.story, scene: a.closest('.scene').id}))`);
-  if (!links.length) return problem(page, "no See the chart links in the story");
+  if (!links.length) return;
   for (const l of links) {
     await open(l.abs, LOCAL ? 8000 : 1500);  // let an embedded dashboard finish loading, as a visitor would
     const r = await evaluate(`(() => { const a = document.getElementById('story-back');
@@ -267,8 +249,8 @@ async function checkStoryRoundTrip(page, home) {
     }
     await open(r.href, 2600);
     const at = await evaluate(`(() => { const s = document.getElementById('${l.back}'); return {y: scrollY, top: s.offsetTop, bottom: s.offsetTop + s.offsetHeight}; })()`);
-    if (!(at.y >= at.top - 5 && at.y < at.bottom)) problem(page, `scene ${l.scene} "${l.text}": back on Home at ${at.y}, not on scene ${l.back} (${at.top} to ${at.bottom})`);
-    if (await evaluate(`!!sessionStorage.getItem('fcaeStory')`)) problem(page, "Home does not forget the report it came back from");
+    if (!(at.y >= at.top - 5 && at.y < at.bottom)) problem(page, `scene ${l.scene} "${l.text}": back in the story at ${at.y}, not on scene ${l.back} (${at.top} to ${at.bottom})`);
+    if (await evaluate(`!!sessionStorage.getItem('fcaeStory')`)) problem(page, "the story does not forget the report it came back from");
     for (const e of pageErrors()) problem(page, `round trip via ${l.text}: ${e}`);
   }
   // A report opened from the menu (not from the story) offers no way back to the story.
@@ -333,7 +315,7 @@ while (queue.length) {
       await checkUpload(page);
     })(), 240000, "the page checks");
     for (const next of await checkLinks(page, seen)) if (!done.has(next)) queue.push(next);
-    if (await evaluate(`!!document.querySelector('.scene')`)) await withinTime(checkStoryRoundTrip(page, url), 240000, "the story round trips");
+    if (await evaluate(`!!document.querySelector('.chartlink')`)) await withinTime(checkStoryRoundTrip(page, url), 240000, "the story round trips");
   } catch (err) {
     problem(page, `check stopped: ${err.message.split("\n")[0]}`);
   }

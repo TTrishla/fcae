@@ -77,7 +77,7 @@
   {{FLOW}}
 </main>
 <script>
-// Opened from a Home story scene (?story=<next scene>): offer the way back to the story, on to the next scene.
+// Opened from a story scene (?story=<next scene>): offer the way back to the story, on to the next scene's page.
 (() => {
   const names = {{STORY_NEXT}};
   let id = new URLSearchParams(location.search).get("story");
@@ -85,8 +85,8 @@
   if (!id || !Object.prototype.hasOwnProperty.call(names, id)) return;
   try { sessionStorage.setItem("fcaeStory", id); } catch (e) { /* ignore */ }
   const a = document.getElementById("story-back");
-  a.href = a.getAttribute("href") + "#" + id;
-  a.textContent = "← Back to the story: next, " + names[id];
+  a.href = a.getAttribute("href") + names[id][0];
+  a.textContent = "← Back to the story: next, " + names[id][1];
   a.hidden = false;
 })();
 </script>

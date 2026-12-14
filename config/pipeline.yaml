@@ -50,10 +50,12 @@ upload_check:
   optional_columns: [customer_name, customer_type, address_1, city, state, product_service, product_category]
   customer_types: [b2b, b2c]
 
-# Website "Book a call" (end of Home; next to "Your data needs work" on Check your data; both websites): a booking page such as Calendly or
+# Website "Book a call" (story Data Foundation page; next to "Your data needs work" on Check your data; both websites): a booking page such as Calendly or
 # Cal.com, where visitors pick a time. Empty = the section is not shown.
 contact:
   booking_url: ""
+  # The last page of the story asks visitors to email their use case here. Empty = not shown.
+  email: "thakurta@mail.uc.edu"
 
 # Public website (static, GitHub Pages): website/static_site.py asks Cube for every report number and
 # writes the pages, the data (JSON) and the scripts to out_dir. Cube's API secret comes from the

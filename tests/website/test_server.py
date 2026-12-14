@@ -88,15 +88,15 @@ def test_menu_and_flow(site) -> None:
 
 
 def test_report_pages_offer_the_way_back_to_the_story(site) -> None:
-    from website.story.home import CHARTS, NEXT_SCENE
+    from website.story.home import CHARTS, PATHS, STORY_BACK
     for _, (back, links) in CHARTS.items():
-        assert back in NEXT_SCENE
+        assert back in STORY_BACK and "/" + STORY_BACK[back][0].split("#")[0] in PATHS.values()
         for _, path in links:
             assert path in server.PAGES, path
             status, body = get(site + path + "?story=" + back)
             assert status == 200, path
             assert b'id="story-back"' in body and b'href="/" hidden' in body  # shown by the page script
-            assert json.dumps(NEXT_SCENE).encode() in body
+            assert json.dumps(STORY_BACK).encode() in body
 
 
 def test_industry_and_expansion_menus(site) -> None:
@@ -163,7 +163,7 @@ def test_only_listed_files_are_served(site) -> None:
 
 @pytest.mark.parametrize("url, shown", [("https://cal.com/example/fcae", True), ("", False),
                                         ("javascript:alert(1)", False)])
-def test_book_a_call_only_on_home_and_check(monkeypatch, url: str, shown: bool) -> None:
+def test_book_a_call_section_only_on_check(monkeypatch, url: str, shown: bool) -> None:
     import dataclasses
     settings = dataclasses.replace(server.load_settings(), contact={"booking_url": url})
     monkeypatch.setattr(server, "load_settings", lambda: settings)
@@ -171,7 +171,25 @@ def test_book_a_call_only_on_home_and_check(monkeypatch, url: str, shown: bool) 
         for static in (False, True):
             page = server.render_page(path, base="/fcae/" if static else "/", static=static)
             assert "{{BOOK_CALL" not in page and "{{BOOK" not in page
-            expected = shown and path in ("/", "/check")
+            expected = shown and path == "/check"  # the section on Check your data (the story has its own button)
             assert ('id="book-call"' in page) is expected, (path, static)
             if expected:
                 assert f'href="{url}" target="_blank" rel="noopener noreferrer"' in page
+
+
+@pytest.mark.parametrize("contact, expected", [
+    ({"booking_url": "https://cal.com/example/fcae", "email": "a@b.com"}, 'href="https://cal.com/example/fcae" target="_blank"'),
+    ({"booking_url": "", "email": "thakurta@mail.uc.edu"}, 'href="mailto:thakurta@mail.uc.edu?subject=FCAE%3A%20book%20a%20call">Book a call</a>'),
+    ({"booking_url": "", "email": ""}, None)])
+def test_data_needs_work_offers_a_call_not_data_foundation(monkeypatch, contact: dict, expected: str | None) -> None:
+    import dataclasses
+    settings = dataclasses.replace(server.load_settings(), contact=contact)
+    monkeypatch.setattr(server, "load_settings", lambda: settings)
+    for static in (False, True):
+        page = server.render_page("/check", base="/fcae/" if static else "/", static=static)
+        work = page.split('id="work"', 1)[1].split("</article>", 1)[0]
+        assert "Get Data Foundation" not in work and "{{" not in page
+        if expected:
+            assert expected in work
+        else:
+            assert "Book a call" not in work
