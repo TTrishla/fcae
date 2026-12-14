@@ -220,7 +220,33 @@ async function checkStory(page) {
     if (r.all && r.shown === 0) problem(page, `scene ${id}: nothing appears`);
     if (r.zero) problem(page, `scene ${id}: ${r.zero} counter(s) stay at 0`);
   }
-  console.log(`  story: ${scenes.length} scenes, Pause / Play`);
+  // Once the visitor has reached the end, every scene stays as its final picture: scrolling up and down
+  // changes nothing (no piece appears or hides, nothing moves, every counter shows its number).
+  await evaluate(`(() => { scrollTo(0, document.documentElement.scrollHeight); dispatchEvent(new Event('scroll')); })()`);
+  await sleep(1500);
+  const look = (id) => evaluate(`(() => { const s = document.getElementById('${id}');
+    return [...s.querySelectorAll('[data-at]')].map(e => e.classList.contains('on') ? 1 : 0).join('') + '|' + getComputedStyle(s).getPropertyValue('--p').trim()
+      + '|' + [...s.querySelectorAll('.count')].map(c => c.textContent).join(','); })()`);
+  for (const id of scenes) {
+    const seen = [];
+    for (const at of [0.9, 0.1, 0.5]) {
+      await evaluate(`(() => { const s = document.getElementById('${id}'); scrollTo(0, s.offsetTop + ${at} * Math.max(0, s.offsetHeight - innerHeight)); dispatchEvent(new Event('scroll')); })()`);
+      await sleep(400);
+      seen.push(await look(id));
+    }
+    if (new Set(seen).size > 1) problem(page, `scene ${id}: changes when scrolled back after the end (${seen.join(" / ")})`);
+    const [, prog, counts] = seen[0].split("|");
+    if (prog !== "1") problem(page, `scene ${id}: not at its final picture after the end (progress ${prog})`);
+    if (counts.split(",").some((c) => c && /^\D*0\D*$/.test(c))) problem(page, `scene ${id}: a counter shows 0 after the end (${counts})`);
+  }
+  // Play at the end starts the story again, with its animations.
+  await evaluate(`(() => { scrollTo(0, document.documentElement.scrollHeight); dispatchEvent(new Event('scroll')); })()`);
+  await sleep(500);
+  await evaluate(`document.getElementById('play').click()`);
+  await sleep(800);
+  const again = await evaluate(`(() => { const b = document.getElementById('play'); const r = {y: scrollY, played: document.querySelectorAll('.scene.played').length}; b.click(); return r; })()`);
+  if (again.y > 2000 || again.played > 2) problem(page, `Play at the end does not start the story again (at ${again.y}, ${again.played} scenes still fixed)`);
+  console.log(`  story: ${scenes.length} scenes, Pause / Play, still after the end, Play starts again`);
 }
 
 // Chapters 2 and 3: every "See the chart" link opens its report with "Back to the story", and that link

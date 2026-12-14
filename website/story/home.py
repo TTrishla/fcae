@@ -469,13 +469,27 @@ JS = r"""
 const scenes=[...document.querySelectorAll('.scene')];
 const chapters={s4:0,s5:1,s5b:1,s6:2,s7:3,s8:3};
 function fmt(v,el){const d=+el.dataset.dec;return el.dataset.pre+v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})+el.dataset.suf}
-function run(el){if(el.dataset.done)return;el.dataset.done=1;const to=+el.dataset.to,t0=performance.now(),dur=650;
- (function f(t){const k=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-k,3);el.textContent=fmt(to*e,el);if(k<1)requestAnimationFrame(f)})(t0)}
+function run(el,now){if(el.dataset.done)return;el.dataset.done=1;const to=+el.dataset.to,t0=performance.now(),dur=now?0:650;
+ (function f(t){const k=dur?Math.min(1,(t-t0)/dur):1,e=1-Math.pow(1-k,3);el.textContent=fmt(to*e,el);if(k<1)requestAnimationFrame(f)})(t0)}
+// A scene plays once. When it has run to its end (or the visitor reaches the end of the page) it stays as
+// its final picture: scrolling back up or down no longer changes it. Remembered for this tab, so coming back
+// from a report the scenes already seen stay still and the next one plays. Play at the end starts afresh.
+const KEY='fcaePlayed';let played=new Set();try{played=new Set(JSON.parse(sessionStorage.getItem(KEY)||'[]'))}catch(e){}
+function save(){try{sessionStorage.setItem(KEY,JSON.stringify([...played]))}catch(e){}}
+function finish(s,now){s.style.setProperty('--p','1');s.classList.add('played');
+ s.querySelectorAll('[data-at]').forEach(el=>{const on=el.dataset.off===undefined;el.classList.toggle('on',on);if(on)el.querySelectorAll('.count').forEach(c=>run(c,now))})}
+scenes.forEach(s=>{if(played.has(s.id))finish(s,true)});
+function replay(){played.clear();save();scenes.forEach(s=>{s.classList.remove('played');
+ s.querySelectorAll('[data-at]').forEach(el=>el.classList.remove('on'));
+ s.querySelectorAll('.count').forEach(c=>{delete c.dataset.done;c.textContent=fmt(0,c)})})}
 function tick(){const vh=innerHeight,narrow=innerWidth<=700;let cur=null;
+ const end=innerHeight+scrollY>=document.documentElement.scrollHeight-2;
  for(const s of scenes){const r=s.getBoundingClientRect();const span=Math.max(1,r.height-vh);let p=Math.min(1,Math.max(0,-r.top/span));
   if(r.top>vh*.6)p=0; if(narrow)p=r.top<vh*.85?1:0; // small screens: a scene plays whole as it comes into view
-  s.style.setProperty('--p',p.toFixed(4));
   if(r.top<=vh*.5&&r.bottom>vh*.5)cur=s;
+  if(played.has(s.id))continue;
+  if(p>=1||end){played.add(s.id);save();finish(s,false);continue}
+  s.style.setProperty('--p',p.toFixed(4));
   s.querySelectorAll('[data-at]').forEach(el=>{const on=p>=+el.dataset.at&&(el.dataset.off===undefined||p<+el.dataset.off)&&r.top<vh*(narrow?.85:.6);
    el.classList.toggle('on',on);if(on)el.querySelectorAll('.count').forEach(run)});}
  const nav=[...document.querySelectorAll('header nav a')];nav.forEach(a=>a.classList.remove('cur'));
@@ -493,7 +507,7 @@ document.querySelectorAll('.chartlink').forEach(a=>a.addEventListener('click',()
 const btn=document.getElementById('play');let playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,y=scrollY,last=null,hold=performance.now()+1000;
 const SPEED=380; // pixels a second: about 51 seconds for the whole story
 function setPlay(v){playing=v;btn.textContent=v?'❚❚ Pause':'▶ Play';if(v){y=scrollY;last=null;
-  if(innerHeight+scrollY>=document.documentElement.scrollHeight-2){y=0;scrollTo(0,0)}}}
+  if(innerHeight+scrollY>=document.documentElement.scrollHeight-2){replay();y=0;scrollTo(0,0)}}}
 function step(t){if(playing&&t>hold){if(Math.abs(scrollY-y)>3)y=scrollY; // the page moved by itself (a link, back button)
   if(last!==null){y+= SPEED*(t-last)/1000;scrollTo(0,y);
    if(innerHeight+scrollY>=document.documentElement.scrollHeight-2)setPlay(false)}last=t}else last=null;requestAnimationFrame(step)}
