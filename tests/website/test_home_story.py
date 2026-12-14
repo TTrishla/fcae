@@ -52,3 +52,17 @@ def test_home_page_shows_the_facts(gold_run, settings, foodhub) -> None:
     assert page.count("https://example.com/book") == 2  # Book a call: Data Foundation and the end
     assert "Book a call" not in render(data, "")  # hidden while no booking page is set
     assert "javascript" not in render(data, "javascript:alert(1)")
+
+
+def test_chapters_two_and_three_link_to_their_charts(gold_run, settings, foodhub) -> None:
+    from website.story.home import CHARTS
+    page = render(story(settings, foodhub))
+    assert "Then we build your ideal customer persona." in page
+    assert "A persona of who they are, so you know exactly who to look for next." in page
+    for sid, (back, links) in CHARTS.items():
+        section = page.split(f'id="{sid}"', 1)[1].split('class="scene', 1)[0]
+        for _, path in links:
+            assert f'href="{path}?story={back}"' in section, (sid, path)
+        assert f'id="{back}"' in page  # the scene the report returns to exists
+    end = page.split('id="s9"', 1)[1]
+    assert 'href="/data-foundation">See the full report</a>' in end

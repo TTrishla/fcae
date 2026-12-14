@@ -74,7 +74,11 @@ function pageErrors() {
     if (e.method === "Network.loadingFailed" && !e.params.canceled && e.params.errorText !== "net::ERR_ABORTED")
       out.push(`request failed: ${e.params.errorText}`);
   }
-  return [...new Set(out)];
+  // Known Superset quirk, not the website: leaving a dashboard opened a second time, Superset tries to save its
+  // colours (PUT .../colors) and the read-only guest role is refused. Nothing changes on screen. Only the
+  // story round trips open a dashboard twice, so drop that one refusal and the rejected promise it leaves.
+  const colours = out.some((o) => /\/dashboard\/\d+\/colors\?mark_updated/.test(o));
+  return [...new Set(out.filter((o) => !/\/dashboard\/\d+\/colors\?mark_updated/.test(o) && !(colours && o === "script error: Response")))];
 }
 
 // ---------- checks
@@ -219,6 +223,35 @@ async function checkStory(page) {
   console.log(`  story: ${scenes.length} scenes, Pause / Play`);
 }
 
+// Chapters 2 and 3: every "See the chart" link opens its report with "Back to the story", and that link
+// lands on the next scene (and the story plays on from there, not from the top).
+async function checkStoryRoundTrip(page, home) {
+  const links = await evaluate(`[...document.querySelectorAll('.chartlink')].map(a => ({abs: a.href, text: a.innerText.trim(), back: a.dataset.story, scene: a.closest('.scene').id}))`);
+  if (!links.length) return problem(page, "no See the chart links in the story");
+  for (const l of links) {
+    await open(l.abs, LOCAL ? 8000 : 1500);  // let an embedded dashboard finish loading, as a visitor would
+    const r = await evaluate(`(() => { const a = document.getElementById('story-back');
+      return a ? {shown: !a.hidden && a.offsetHeight > 0, href: a.href, text: a.innerText} : null; })()`);
+    if (!r || !r.shown) { problem(page, `scene ${l.scene} "${l.text}": the report shows no Back to the story`); continue; }
+    if (!r.href.endsWith("#" + l.back)) problem(page, `scene ${l.scene} "${l.text}": Back to the story goes to ${r.href}, not #${l.back}`);
+    const tabs = await evaluate(`[...document.querySelectorAll('.tabs a, .flow a')].map(a => a.href)`);  // still offered on the next tab
+    if (tabs.length) {
+      await open(tabs[tabs.length - 1], LOCAL ? 8000 : 800);
+      if (!(await evaluate(`!document.getElementById('story-back').hidden`))) problem(page, `scene ${l.scene} "${l.text}": Back to the story is lost on the next page`);
+    }
+    await open(r.href, 2600);
+    const at = await evaluate(`(() => { const s = document.getElementById('${l.back}'); return {y: scrollY, top: s.offsetTop, bottom: s.offsetTop + s.offsetHeight}; })()`);
+    if (!(at.y >= at.top - 5 && at.y < at.bottom)) problem(page, `scene ${l.scene} "${l.text}": back on Home at ${at.y}, not on scene ${l.back} (${at.top} to ${at.bottom})`);
+    if (await evaluate(`!!sessionStorage.getItem('fcaeStory')`)) problem(page, "Home does not forget the report it came back from");
+    for (const e of pageErrors()) problem(page, `round trip via ${l.text}: ${e}`);
+  }
+  // A report opened from the menu (not from the story) offers no way back to the story.
+  await open(links[0].abs.split("?")[0], LOCAL ? 8000 : 800);
+  if (await evaluate(`!document.getElementById('story-back').hidden`)) problem(page, "Back to the story shows on a report not opened from the story");
+  await open(home, 1500);  // leave the last dashboard before the next page's checks start
+  console.log(`  story: ${links.length} chart links, each there and back`);
+}
+
 // Two files for "Check my file": a good one, and one missing required columns (must explain, not break).
 const GOOD = "invoice_number,line_id,invoice_date,customer_id,customer_type,zipcode,product_category,revenue,quantity\n"
   + Array.from({ length: 30 }, (_, i) => `INV-${1000 + i},1,2024-0${1 + (i % 9)}-1${i % 9},C-${100 + (i % 12)},${i % 3 ? "b2c" : "b2b"},44113,Produce,${20 + i}.50,${1 + (i % 4)}`).join("\n") + "\n";
@@ -274,6 +307,7 @@ while (queue.length) {
       await checkUpload(page);
     })(), 240000, "the page checks");
     for (const next of await checkLinks(page, seen)) if (!done.has(next)) queue.push(next);
+    if (await evaluate(`!!document.querySelector('.scene')`)) await withinTime(checkStoryRoundTrip(page, url), 240000, "the story round trips");
   } catch (err) {
     problem(page, `check stopped: ${err.message.split("\n")[0]}`);
   }

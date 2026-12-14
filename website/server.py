@@ -23,7 +23,7 @@ from typing import Any
 
 from pipelines.check.upload import check_file
 from pipelines.common.config import home_story_file, load_clients, load_settings, website_export_file
-from website.story.home import render as render_story
+from website.story.home import NEXT_SCENE, render as render_story
 
 ROOT = Path(__file__).resolve().parent
 SUPERSET_API = os.environ.get("SUPERSET_URL", "http://127.0.0.1:8088")         # server -> Superset
@@ -288,7 +288,8 @@ def render_page(path: str, base: str = "/", static: bool = False) -> str:
     text = fill((ROOT / "layout.html").read_text(), {
         "TITLE": html.escape(page["title"]), "SUBTITLE": html.escape(page["subtitle"]),
         "STEP": html.escape(page["step"]), "NAV": nav, "TABS": tabs, "BODY": page_body(page, static),
-        "FLOW": f'<nav class="flow" aria-label="Pages">{back}{nxt}</nav>', "SCRIPTS": scripts})
+        "FLOW": f'<nav class="flow" aria-label="Pages">{back}{nxt}</nav>', "SCRIPTS": scripts,
+        "STORY_NEXT": json.dumps(NEXT_SCENE)})
     return text.replace('href="/', f'href="{base}') if base != "/" else text
 
 

@@ -87,6 +87,18 @@ def test_menu_and_flow(site) -> None:
     assert b'href="/check"' in home
 
 
+def test_report_pages_offer_the_way_back_to_the_story(site) -> None:
+    from website.story.home import CHARTS, NEXT_SCENE
+    for _, (back, links) in CHARTS.items():
+        assert back in NEXT_SCENE
+        for _, path in links:
+            assert path in server.PAGES, path
+            status, body = get(site + path + "?story=" + back)
+            assert status == 200, path
+            assert b'id="story-back"' in body and b'href="/" hidden' in body  # shown by the page script
+            assert json.dumps(NEXT_SCENE).encode() in body
+
+
 def test_industry_and_expansion_menus(site) -> None:
     from website.server import PAGES
     _, body = get(site + "/industry/penetration")
