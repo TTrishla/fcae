@@ -51,6 +51,8 @@
   .flow { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 20px; }
   .flow a { text-decoration: none; font-weight: 600; font-size: 15px; }
   .flow .next { margin-left: auto; }
+  .storyback { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: 999px; background: var(--deep); color: #fff; font-weight: 600; font-size: 14px; text-decoration: none; }
+  .storyback:hover { background: var(--blue); }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 </head>
@@ -65,6 +67,7 @@
   {{TABS}}
 </header>
 <main>
+  <a id="story-back" class="storyback" href="/" hidden>← Back to the story</a>
   <div>
     <p class="step">{{STEP}}</p>
     <h1>{{TITLE}}</h1>
@@ -73,6 +76,20 @@
   {{BODY}}
   {{FLOW}}
 </main>
+<script>
+// Opened from a Home story scene (?story=<next scene>): offer the way back to the story, on to the next scene.
+(() => {
+  const names = {{STORY_NEXT}};
+  let id = new URLSearchParams(location.search).get("story");
+  try { id = id || sessionStorage.getItem("fcaeStory"); } catch (e) { /* storage blocked: the link still works */ }
+  if (!id || !Object.prototype.hasOwnProperty.call(names, id)) return;
+  try { sessionStorage.setItem("fcaeStory", id); } catch (e) { /* ignore */ }
+  const a = document.getElementById("story-back");
+  a.href = a.getAttribute("href") + "#" + id;
+  a.textContent = "← Back to the story: next, " + names[id];
+  a.hidden = false;
+})();
+</script>
 {{SCRIPTS}}
 </body>
 </html>

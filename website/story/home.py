@@ -87,6 +87,27 @@ def text(kicker: str, title: str, lede: str = "", at=(0.0, 0.0, 0.05), dark=Fals
     return out
 
 
+# Chapters 2 and 3: each scene links to its charts in the report, and the report links back to the scene
+# after it (website/layout.html shows "Back to the story" when it is opened with ?story=<scene id>).
+CHARTS: dict[str, tuple[str, list[tuple[str, str]]]] = {
+    "s5": ("s5b", [("Where your customers are", "/customer-atlas/where"), ("How far they are", "/customer-atlas/radius"),
+                   ("Who keeps buying", "/customer-atlas")]),
+    "s5b": ("s6", [("Your ideal customers", "/customer-atlas/personas")]),
+    "s6": ("s7", [("Your competitors", "/industry"), ("Your share of the market", "/industry/share"),
+                  ("Industry standard", "/industry/standard"), ("Room to grow at home", "/industry/penetration")]),
+}
+NEXT_SCENE = {"s5b": "your ideal customers", "s6": "the industry", "s7": "partners"}  # the scene a report returns to
+
+
+def charts(sid: str, dark: bool = False) -> str:
+    """The scene's "See the chart" links; each opens the report page and remembers which scene comes next."""
+    back, links = CHARTS[sid]
+    items = "".join(f'<a class="chartlink" data-story="{back}" href="{path}?story={back}">{label} →</a>' for label, path in links)
+    d = " dark" if dark else ""
+    return H_("div", f'<span>See the {"chart" if len(links) == 1 else "charts"}:</span>{items}', .04, "up").replace(
+        'class="a up"', f'class="a up charts{d}"')
+
+
 def scene(sid: str, vh: int, inner: str, bg: str = "#fff", cls: str = "") -> str:
     return (f'<section class="scene {cls}" id="{sid}" style="height:{vh}vh;background:{bg}">'
             f'<div class="pin">{inner}</div></section>')
@@ -225,6 +246,7 @@ def s5(f: Facts) -> str:
     legend1 = '<div class="legend a fade" data-at=".1" data-off=".74"><i class="sq"></i>business <i class="dt"></i>household</div>'
     legend2 = '<div class="legend a fade" data-at=".74"><i class="dt" style="background:#1E3A8A"></i>keeps buying <i class="dt" style="background:#38BDF8"></i>new <i class="dt" style="background:#991B1B"></i>gone quiet</div>'
     t = text("Chapter 2 · Customer Atlas", "Then we get to know every customer.", "Where they are, how often they buy, and who your best ones are.", (0, 0, .03))
+    t += charts("s5")
     t += '<div class="nums">' + num(count(half, suf=" mi", dec=1), "half your customers are within", .46) + num(count(reach, suf=" mi", dec=1), "85% are within", .58) + "</div>"
     b2b, b2c = f.i("b2b_customers"), f.i("b2c_customers")
     share = round(100 * b2b / max(1, b2b + b2c))
@@ -246,8 +268,9 @@ def s5b(f: Facts) -> str:
                         for k, tr in enumerate(traits))
         return H_("div", f'{icon(kind)}<div><div class="who">{who}</div><h3>{name}</h3><div>{chips}</div></div>', at, "up").replace('class="a up"', 'class="a up pcard"')
 
-    t = text("Chapter 2 · Customer Atlas", "Then we meet your ideal customers.",
-             "Not a list of names. A picture of who they are, so you know exactly who to look for next.", (0, 0, .03))
+    t = text("Chapter 2 · Customer Atlas", "Then we build your ideal customer persona.",
+             "Not a list of names. A persona of who they are, so you know exactly who to look for next.", (0, 0, .03))
+    t += charts("s5b")
     def traits(seg: str) -> list[str]:
         return [f"buys {f.t(seg + '_ideal_category')} again and again", f"about {f.i(seg + '_ideal_miles')} miles away",
                 f"spends {f.n(seg + '_ideal_times'):g}× the average", f"busiest in {f.t(seg + '_ideal_month')}"]
@@ -291,6 +314,7 @@ def s6(f: Facts) -> str:
             f'<text x="585" y="150" text-anchor="middle" font-size="15" fill="#FEF3C7">possible right in your own area</text></g>')
     b += A(glow, .82, "fade")
     t = text("Chapter 3 · Industry Analysis", "Now zoom out. You are not alone out here.", "", dark=True)
+    t += charts("s6", dark=True)
     t += '<div class="nums">' + num(count(f.i("competitors")), f"competitors within {f.radius} miles" if f.radius else "competitors near you", .12, "#93C5FD") + num(count(f.millions("market_dollars", 1), "$", "M", 1), "fresh produce wholesale market a year", .4, "#93C5FD") + "</div>"
     ours = 100 * f.n("revenue_12m") / max(1.0, f.n("median_food_hub"))
     peer = (f'<div class="peer a up" data-at=".64"><div class="pc"><i style="height:100%"></i><span>{f.money("median_food_hub")}</span><em>a typical food hub</em></div>'
@@ -356,10 +380,10 @@ def s9(f: Facts) -> str:
     b = cloud(120, 70) + cloud(520, 50, 1.2) + town_static(lit=True, truck_x=1000)
     badges = '<div class="badges">' + "".join(f'<span class="a pop" data-at="{.05 + k*.08}">✓ {n}</span>' for k, n in enumerate(["Foundation", "Customer Atlas", "Industry", "Expansion"])) + "</div>"
     t = badges + text("Your turn", "That was their story. What is yours?", "Check your data for free, or talk to us about your growth plan.", (.3, .35, .45))
-    t += H_("div", '<a class="btn solid" href="/check">Check your data</a>' + f.book() + '<span class="small">Free check. Your file never leaves your computer.</span>', .55, "up",
+    t += H_("div", '<a class="btn solid" href="/check">Check your data</a><a class="btn line" href="/data-foundation">See the full report</a>' + f.book() + '<span class="small">Free check. Your file never leaves your computer.</span>', .55, "up",
             'id="book-call"' if f.book_url else "").replace('class="a up"', 'class="a up btns"')
     t += H_("div", "<span><b>1</b> Check your data</span><span><b>2</b> We talk, you approve the plan</span><span><b>3</b> You get your growth plan</span>", .65, "up").replace('class="a up"', 'class="a up steps"')
-    t += H_("a", "See the full demo report: every chart and number →", .75, "up", 'href="/data-foundation"').replace('class="a up"', 'class="a up more"')
+    t += H_("p", "The full report: every chart and number for this demo business, from Data Foundation to Expansion.", .75, "up").replace('class="a up"', 'class="a up lede"')
     return scene("s9", 180, f'<div class="txt center">{t}</div>' + art(b, "Sunset over the town", "#FDBA74", "#FDE68A"), "linear-gradient(180deg,#FFF7ED,#fff)")
 
 
@@ -406,6 +430,10 @@ html{scroll-behavior:auto}header nav a.cur{color:#991B1B}header .skip{font-size:
 .pcards{display:flex;gap:16px;flex-wrap:wrap;margin-top:6px}.pcard{flex:1;min-width:300px;display:flex;gap:12px;align-items:flex-start;background:#fff;border:1px solid #DBEAFE;border-radius:16px;padding:12px 16px;box-shadow:0 6px 18px rgba(30,58,138,.08)}
 .picon{width:84px;flex:none}.pcard .who{font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#5B6270}.pcard h3{margin:2px 0 4px;color:#991B1B;font-size:21px}
 .trait{display:inline-block;margin:6px 6px 0 0;padding:4px 10px;border-radius:999px;background:#EFF6FF;color:#1E3A8A;font-size:14px;font-weight:600}
+.charts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;font-weight:700;color:#5B6270}
+.chartlink{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border-radius:999px;border:1.5px solid #1D4ED8;background:#fff;color:#1D4ED8;font-size:13px;font-weight:700;text-decoration:none}
+.chartlink:hover,.chartlink:focus-visible{background:#1D4ED8;color:#fff}.charts.dark{color:#CBD5E1}.charts.dark .chartlink{background:transparent;border-color:#93C5FD;color:#BFDBFE}
+.charts.dark .chartlink:hover{background:#93C5FD;color:#0F172A}
 .ghost{opacity:.55}.ghost rect,.ghost polygon{stroke-dasharray:5 4}
 .persona{font-size:15px;color:#344054;background:#F8FAFC;border:1px dashed #94A3B8;border-radius:12px;padding:10px 14px}.persona em{color:#92400E;font-style:normal;font-size:12px}
 .peer{display:flex;gap:18px;align-items:flex-end;color:#CBD5E1}.peer p{max-width:360px;margin:0;font-size:15px}
@@ -431,7 +459,7 @@ header .btn{min-height:34px!important;font-size:13px!important;padding:0 12px;wh
 main{padding-top:52px}.scene{height:auto!important}.pin{position:relative;height:auto;padding:28px 5vw 36px;overflow:visible;gap:14px}
 .two{grid-template-columns:1fr;gap:18px}.map{max-height:none}.art{flex:none;height:auto;border-radius:14px}
 .nums{gap:22px}.acts{grid-template-columns:1fr 1fr}.col{width:auto;flex:1}.peer{flex-wrap:wrap}
-.steps{flex-direction:column;gap:8px}.badges{flex-wrap:wrap}.cue-truck{display:none}.pcard{min-width:0}.picon{width:64px}
+.steps{flex-direction:column;gap:8px}.badges{flex-wrap:wrap}.cue-truck{display:none}.pcards{flex-direction:column}.pcard{min-width:0;flex:none}.picon{width:64px}
 .ctabox{padding:12px 14px}.legend{position:static;margin-top:8px;flex-wrap:wrap}
 }
 @media (prefers-reduced-motion: reduce){.a{opacity:1!important;transform:none!important;transition:none}.pulse,.cue-truck{animation:none}}
@@ -456,13 +484,18 @@ function tick(){const vh=innerHeight,narrow=innerWidth<=700;let cur=null;
   ids.forEach(id=>{const s=document.getElementById(id),r=s.getBoundingClientRect();const p=Math.min(1,Math.max(0,(vh-r.top)/(r.height)));fill+=p/ids.length});
   a.querySelector('b').style.width=(fill*100)+'%';if(cur&&chapters[cur.id]===i)a.classList.add('cur')});}
 addEventListener('scroll',tick,{passive:true});addEventListener('resize',tick);
-const q=new URLSearchParams(location.search);if(q.get('y'))scrollTo(0,+q.get('y'));tick();
+const q=new URLSearchParams(location.search);if(q.get('y'))scrollTo(0,+q.get('y'));
+// Back from a report (/#<scene>): land on that scene and play on from there.
+try{sessionStorage.removeItem('fcaeStory')}catch(e){}
+const target=location.hash&&document.getElementById(location.hash.slice(1));if(target)scrollTo(0,target.offsetTop);tick();
+document.querySelectorAll('.chartlink').forEach(a=>a.addEventListener('click',()=>{try{sessionStorage.setItem('fcaeStory',a.dataset.story)}catch(e){}}));
 // Autoplay: the story moves on its own; a visitor's own scroll pauses it.
 const btn=document.getElementById('play');let playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,y=scrollY,last=null,hold=performance.now()+1000;
 const SPEED=380; // pixels a second: about 51 seconds for the whole story
 function setPlay(v){playing=v;btn.textContent=v?'❚❚ Pause':'▶ Play';if(v){y=scrollY;last=null;
   if(innerHeight+scrollY>=document.documentElement.scrollHeight-2){y=0;scrollTo(0,0)}}}
-function step(t){if(playing&&t>hold){if(last!==null){y+= SPEED*(t-last)/1000;scrollTo(0,y);
+function step(t){if(playing&&t>hold){if(Math.abs(scrollY-y)>3)y=scrollY; // the page moved by itself (a link, back button)
+  if(last!==null){y+= SPEED*(t-last)/1000;scrollTo(0,y);
    if(innerHeight+scrollY>=document.documentElement.scrollHeight-2)setPlay(false)}last=t}else last=null;requestAnimationFrame(step)}
 btn.textContent=playing?'❚❚ Pause':'▶ Play';
 requestAnimationFrame(step);
