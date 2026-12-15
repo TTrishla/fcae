@@ -153,3 +153,24 @@ def test_expansion_today_row_is_own_radius(gold_run, db, foodhub) -> None:
                [radius, radius])[0]
     market = dict(db(f"SELECT segment_name, sum(target_market) FROM {G}.vw_market_zip GROUP BY 1"))
     assert today == (radius, market["b2b"], market["b2c"])
+
+
+def test_expansion_ramp_adds_up(gold_run, db) -> None:
+    """The gradual start: year 1 is below the full level, the path's years add up to the 5-year totals."""
+    rows = db(f"SELECT year1_revenue, full_level_revenue, ramp_start_pct, five_year_revenue, five_year_revenue_full_level "
+              f"FROM {G}.vw_expansion_city WHERE chosen AND is_recommended")
+    assert rows
+    for year1, full, start, five, five_full in rows:
+        assert 0 < start <= 100
+        assert year1 == pytest.approx(full * start / 100)
+        assert five <= five_full + 1e-6
+    path_total = db(f"SELECT max(running_total) FROM {G}.vw_expansion_path")[0][0]
+    cities_total = db(f"SELECT sum(five_year_revenue) FROM {G}.vw_expansion_city WHERE chosen AND is_recommended")[0][0]
+    assert path_total == pytest.approx(cities_total)
+
+
+def test_every_report_has_a_takeaway(gold_run, db) -> None:
+    from website.static_site import REPORTS
+    rows = dict(db(f"SELECT report_slug, takeaway FROM {G}.vw_report_takeaway"))
+    assert set(REPORTS) <= set(rows)
+    assert all(t and "None" not in t and len(t) < 260 for t in rows.values()), rows

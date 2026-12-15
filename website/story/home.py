@@ -387,7 +387,8 @@ def s8(f: Facts) -> str:
         for k, (kk, tt, c) in enumerate([("Buy", f"a smaller wholesaler in {c1}", GOLD), ("Partner", f"with a caterer in {c2}", GREEN),
                                          ("Win back", f"the {f.i('previous_customers')} customers who have gone quiet", RED), ("Sell more", "products your customers buy together", BLUE)])) + "</div>"
     t = text("Chapter 4 · Expansion Blueprint", "Then we show where to grow, and what it is worth.", "", (0, 0, 0))
-    t += '<div class="row8"><div class="nums">' + num(count(f.millions("five_year_total"), "$", "M", 2), "over 5 years, two new cities", .5) + num(f"Year {f.i('goal_year')}", f"the ${goal:g}M goal is passed", .7) + "</div>" + cols + "</div>" + acts
+    t += '<div class="row8"><div class="nums">' + num(count(f.millions("five_year_total"), "$", "M", 2), "over 5 years, two new cities", .5) + (num(f"Year {f.i('goal_year')}", f"the ${goal:g}M goal is passed", .7) if f.facts.get("goal_year") is not None
+       else num(f"{f.i('goal_share_pct')}%", f"of the ${goal:g}M goal in 5 years, with a gradual start", .7)) + "</div>" + cols + "</div>" + acts
     return scene("s8", 320, f'<div class="txt">{t}</div>' + art(b, f"The road runs to {c1} and {c2}; skylines rise", "#BFE3F5", "#FEF3C7"))
 
 

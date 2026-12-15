@@ -15,7 +15,24 @@
     p2: (v) => num(v, 2) + "%", p3: (v) => num(v, 3) + "%", p4: (v) => num(v, 4) + "%",
     spct: (v) => (Number(v) > 0 ? "+" : "") + num(v, 0) + "%", sp1: (v) => (Number(v) > 0 ? "+" : "") + num(v, 1) + "%",
     mm: (v) => "$" + num(Number(v) / 1e6, 2) + "M",
+    // Short money for headline numbers and chart labels: $19.6M, $631K, $67.6K (rounding only, no arithmetic on rows)
+    cm: (v) => {
+      const n = Number(v), a = Math.abs(n), sign = n < 0 ? "-" : "";
+      if (a >= 1e6) return sign + "$" + num(a / 1e6, 1) + "M";
+      if (a >= 1e5) return sign + "$" + num(a / 1e3, 0) + "K";
+      if (a >= 1e4) return sign + "$" + num(a / 1e3, 1) + "K";
+      return FORMATS.money(n);
+    },
+    // "1 in 6,800" for a tiny share (the value is target market per customer, from Cube), two significant figures
+    onein: (v) => "1 in " + num(sig2(v), 0),
+    dollar_in: (v) => "$1 in every $" + num(sig2(v), 0),
   };
+  function sig2(v) {
+    const n = Number(v);
+    if (!(n > 0)) return n;
+    const step = Math.pow(10, Math.max(0, Math.floor(Math.log10(n)) - 1));
+    return Math.round(n / step) * step;
+  }
   const DASHED = ["#991B1B", "#5B6270"];  // reference lines (benchmark, goal): dashed, not blue
   const show = (v, fmt) => (v === null || v === undefined || v === "" ? "–" : (FORMATS[fmt] || String)(v));
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -39,7 +56,19 @@
     .r-table td.r-bar { background-repeat: no-repeat; background-size: var(--w) 70%; background-position: left center; background-image: linear-gradient(#DBEAFE, #DBEAFE); }
     .r-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: ${MUTED}; align-items: center; }
     .r-legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 4px; vertical-align: -2px; }
+    .r-takeaway { background: #EFF6FF; border-left: 4px solid ${BLUE}; border-radius: 8px; padding: 14px 18px; font-size: 18px; line-height: 1.5; color: #16181D; font-weight: 600; margin: 0; }
+    .r-more { align-self: flex-start; font: inherit; font-size: 13px; font-weight: 600; color: ${BLUE}; background: none; border: 1px solid #C9CED6; border-radius: 8px; padding: 6px 12px; cursor: pointer; min-height: 36px; }
+    .r-scale { font-size: 12px; color: ${MUTED}; margin: 0; }
+    .r-table table { width: 100%; }
     @media (max-width: 900px) { .r-cell { grid-column: span 12 !important; } }
+    @media (max-width: 600px) {
+      .r-filters { padding: 12px; }
+      .r-filters label, .r-filters select { width: 100%; min-width: 0; }
+      .r-kpi { font-size: 24px; }
+      .r-card { padding: 14px; }
+      .r-takeaway { font-size: 16px; }
+      .r-table table { min-width: 520px; }
+    }
   `;
 
   function table(columns, rows, opts) {
@@ -64,7 +93,25 @@
       const v = d.rows[0] ? d.rows[0][c.value] : null;
       el.innerHTML = `<div class="r-kpi">${esc(show(v == null && c.zero ? 0 : v, c.format))}</div><p class="r-sub">${esc(c.subtitle)}</p>`;
     },
-    table(el, c, d) { el.innerHTML = table(c.columns, d.rows, c); },
+    table(el, c, d) {
+      const top = c.top || 0;
+      if (!top || d.rows.length <= top) { el.innerHTML = table(c.columns, d.rows, c); return; }
+      let open = false;
+      const draw = () => {
+        el.innerHTML = table(c.columns, open ? d.rows : d.rows.slice(0, top), c);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "r-more";
+        btn.setAttribute("aria-expanded", String(open));
+        btn.textContent = open ? `Show the top ${top} only` : `Show all ${d.rows.length}`;
+        btn.addEventListener("click", () => { open = !open; draw(); });
+        el.appendChild(btn);
+      };
+      draw();
+    },
+    takeaway(el, c, d) {
+      el.innerHTML = d.rows[0] ? `<p class="r-takeaway">${esc(d.rows[0][c.value])}</p>` : "";
+    },
     // A persona in words: rows of {persona_name, heading, body} in order; c.intro hides the name.
     profile(el, c, d) {
       const name = c.intro || !d.rows[0] ? "" : `<h3 style="margin:0 0 4px;color:${RED};font-size:21px">${esc(d.rows[0].persona_name)}</h3>`;
@@ -105,15 +152,6 @@
         yAxis: { type: "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } },
         series });
     },
-    hbar(el, c, d) {
-      const rows = [...d.rows].sort((a, b) => a[c.value] - b[c.value]);  // largest at the top
-      return echart(el, c, { tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v) => show(v, c.format) },
-        grid: { left: 8, right: 70, top: 8, bottom: 8, containLabel: true },
-        xAxis: { type: "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } },
-        yAxis: { type: "category", data: rows.map((r) => r[c.x]), axisLabel: { color: "#16181D" }, axisLine: { lineStyle: { color: LINE } } },
-        series: [{ type: "bar", data: rows.map((r) => r[c.value]), itemStyle: { color: BLUE, borderRadius: [0, 4, 4, 0] },
-                   label: { show: true, position: "right", formatter: (p) => show(p.value, c.format), color: "#16181D" } }] });
-    },
     // Several measures over categories in query order (c.values: [[measure, label]]); every series after
     // the first is a dashed reference line (for example the average benchmark or the goal).
     lines(el, c, d) {
@@ -125,7 +163,7 @@
       }));
       return echart(el, c, { legend: { top: 0 }, tooltip: { trigger: "axis", valueFormatter: (v) => show(v, c.format) },
         grid: { left: 8, right: 16, top: 40, bottom: 8, containLabel: true },
-        xAxis: { type: "category", data: xs, axisLine: { lineStyle: { color: LINE } }, axisLabel: { color: "#16181D", interval: 0 } },
+        xAxis: { type: "category", data: xs, axisLine: { lineStyle: { color: LINE } }, axisLabel: { color: "#16181D", interval: 0, rotate: (el.clientWidth || 600) / Math.max(1, xs.length) < 80 ? 35 : 0 } },
         yAxis: { type: "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } },
         series });
     },
@@ -159,13 +197,33 @@
         yAxis: { type: "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } },
         series });
     },
-    vbar(el, c, d) {
-      return echart(el, c, { tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v) => show(v, c.format) },
-        grid: { left: 8, right: 16, top: 28, bottom: 8, containLabel: true },
-        xAxis: { type: "category", data: d.rows.map((r) => r[c.x]), axisLabel: { color: "#16181D", interval: 0, width: Math.max(60, (el.clientWidth || 600) / Math.max(1, d.rows.length) - 8), overflow: "break" }, axisLine: { lineStyle: { color: LINE } } },
-        yAxis: { type: "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } },
-        series: [{ type: "bar", barMaxWidth: 90, data: d.rows.map((r) => r[c.value]), itemStyle: { color: BLUE, borderRadius: [4, 4, 0, 0] },
-                   label: { show: true, position: "top", formatter: (p) => show(p.value, c.format), color: "#16181D" } }] });
+    vbar(el, c, d, cell) {
+      const width = el.clientWidth || (cell && cell.clientWidth) || 600;
+      const slot = width / Math.max(1, d.rows.length);
+      const narrow = slot < 70;
+      const yAxis = { type: c.log ? "log" : "value", axisLabel: { color: MUTED, formatter: (v) => show(v, c.format) }, splitLine: { lineStyle: { color: LINE } } };
+      const label = { show: true, position: "top", formatter: (p) => show(Array.isArray(p.value) ? p.value[1] : p.value, c.format), color: "#16181D", fontSize: narrow ? 10 : 12 };
+      let xAxis, data;
+      if (c.x_years) {  // years on a real time line: missing years show as gaps
+        const years = d.rows.map((r) => Number(r[c.x]));
+        xAxis = { type: "value", min: Math.min(...years) - 0.5, max: Math.max(...years) + 0.5, interval: 1,
+                  axisLabel: { color: "#16181D", formatter: (v) => (Number.isInteger(v) ? String(v) : "") }, splitLine: { show: false }, axisLine: { lineStyle: { color: LINE } } };
+        data = d.rows.map((r) => [Number(r[c.x]), r[c.value]]);
+      } else {
+        xAxis = { type: "category", data: d.rows.map((r) => r[c.x]), axisLine: { lineStyle: { color: LINE } },
+                  axisLabel: narrow ? { color: "#16181D", interval: 0, rotate: 40, width: 110, overflow: "truncate", fontSize: 11 }
+                                    : { color: "#16181D", interval: 0, width: Math.max(60, slot - 8), overflow: "break" } };
+        data = d.rows.map((r) => r[c.value]);
+      }
+      const done = echart(el, c, { tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v) => show(v, c.format) },
+        grid: { left: 8, right: 16, top: 28, bottom: 8, containLabel: true }, xAxis, yAxis,
+        series: [{ type: "bar", barMaxWidth: c.x_years ? 60 : 90, data, itemStyle: { color: BLUE, borderRadius: [4, 4, 0, 0] }, label }] });
+      if (!c.scale_note || !cell) return done;
+      const p = document.createElement("p");
+      p.className = "r-scale";
+      p.textContent = c.scale_note;
+      cell.appendChild(p);
+      return () => { done(); p.remove(); };
     },
     // One pin per row. Optional: c.shade (a measure: darker = more), c.colour_by (a category with c.colours),
     // c.label (the column for the tooltip title; default zip code, city and state).

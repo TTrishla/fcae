@@ -169,7 +169,7 @@ def competitors(api: Superset) -> str:
          "query": {"columns": ["longitude", "latitude", "zip_code", "city"],
                    "metrics": [competitors_metric, customers_metric], "filters": []}},
         table("types", "Competitors in the metro area, by type", "competitor_type",
-              [("competitor_type", "Official name (NAICS code)")],
+              [("competitor_type", "Official name (industry code)")],
               [("businesses", "Businesses", ",.0f"), ("sales", "Sales a year", "$,.0f"),
                ("sales_per_business", "Average per business", "$,.0f"), ("employees", "Employees", ",.0f")],
               order="figure_order_min"),
@@ -178,9 +178,8 @@ def competitors(api: Superset) -> str:
         [text("Your competitors: how many, how big, and are they growing",
               "Food and grocery wholesalers near you, from free US Census data")],
         [chart("now", 3, 24), chart("since_first", 3, 24), chart("last_year", 3, 24), chart("average", 3, 24)],
-        [text("Are they growing?", "Grocery and food wholesalers inside your radius, by year (Census ZIP Code "
-                                   "Business Patterns, Grocery and Related Product Merchant Wholesalers, NAICS 4244)",
-              6, 12),
+        [text("Are they growing?", "Grocery and food wholesalers inside your radius, by year (US Census ZIP Code "
+                                   "Business Patterns, Grocery and Related Product Merchant Wholesalers)", 6, 12),
          text("Where they are", "Darker = more competitors in the zip code. Hover for your customers there", 6, 12)],
         [chart("trend", 6, 60), chart("heatmap", 6, 60)],
         [text("How big they are", "Competitors in the metro area by type, from the 2022 Economic Census. The "
@@ -234,10 +233,8 @@ def standard(api: Superset) -> str:
               "wholesalers are much bigger businesses and show the ceiling. A food hub in operation 2 years or "
               "less makes under $400K, so its gap is an upper bound.", 12, 9)],
         [text("Industry penetration", "What share of the market food hubs usually reach")],
-        [note("<b>Approved.</b> No free source counts the customers of food hubs, so industry penetration by zip "
-              "code is not available. Until paid industry data is added, the industry standard on this page "
-              "(revenue) replaces it. Agreed with you on 12 December 2026 and recorded on the strategy approval "
-              "form.", 12, 10)],
+        [note("No free source counts how many customers food hubs have, so this page compares revenue instead. "
+              "Industry penetration can be added later from paid industry data.", 12, 8)],
     ]
     return publish(api, title, slug, finish(specs, ds), rows_layout(title, rows), lambda charts: [])
 
@@ -367,9 +364,9 @@ def penetration(api: Superset) -> str:
          text("Penetration by distance band", "Customers ÷ target market across every zip code in the band, "
                                               "against the average benchmark", 6, 12)],
         [chart("groups", 6, 55), chart("bands", 6, 55)],
-        [note("Excluded from the benchmark only: zip codes with no customers come back in Potential below, where "
-              "they are often the biggest opportunities. Unusually high = above the upper quartile + 1.5 × IQR. "
-              "Benchmark method agreed with you on 12 December 2026.", 12, 8)],
+        [note("Zip codes with no customers are left out of the benchmark only: they come back in Potential below, "
+              "where they are often the biggest opportunities. A few zip codes with a share far above the rest are "
+              "also left out, so they don't set a bar no one else could reach.", 12, 8)],
         [text("Your strongest zip codes", "Penetration and the level each zip code reaches")],
         [chart("strongest", 12, 40)],
         [text("Potential in your area", "Extra revenue a year if every zip code inside your radius reached each "

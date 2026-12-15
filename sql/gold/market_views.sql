@@ -70,7 +70,8 @@ LEFT JOIN buyers u ON u.zip_code = a.zip_code AND u.segment_name = s.segment_nam
 LEFT JOIN revenue r ON r.zip_code = a.zip_code AND r.segment_name = s.segment_name
      AND r.client_location_key = a.client_location_key
 LEFT JOIN {gold}.vw_distance_bands b ON b.client_location_key = a.client_location_key
-     AND a.distance_miles >= b.min_miles AND (b.max_miles IS NULL OR a.distance_miles < b.max_miles);
+     AND (a.distance_miles > b.min_miles OR b.band_order = 1)
+     AND (b.max_miles IS NULL OR a.distance_miles <= b.max_miles);
 
 -- Penetration per zip code and segment, and how each zip code is used by the benchmark.
 CREATE OR REPLACE VIEW {gold}.vw_penetration_zip AS
@@ -225,6 +226,7 @@ markets AS (
 )
 SELECT m.client_name, m.segment_name, m.market_order, m.market, m.market_dollars, m.is_main,
        r.revenue AS your_revenue, 100.0 * r.revenue / nullif(m.market_dollars, 0) AS share_pct,
+       m.market_dollars / nullif(r.revenue, 0) AS market_dollars_per_your_dollar,
        m.market_dollars / 1000 AS value_per_tenth_pct
 FROM markets m JOIN rev r USING (client_name, segment_name);
 
@@ -240,8 +242,11 @@ UNION ALL
 SELECT m.client_name, 50, 'Median food hub', 100.0 * md.revenue / m.market_dollars, md.revenue FROM m CROSS JOIN median md;
 
 -- Expansion Blueprint: each candidate city at each coverage and level. Uses the client's own benchmark and
--- revenue per customer (first client location). Year 1 = level penetration x target market x revenue per
--- customer; each later year grows by the city's industry growth rate (target businesses, previous year to latest).
+-- revenue per customer (first client location). Full level = level penetration x target market x revenue per
+-- customer, growing each year by the city's industry growth rate (target businesses, previous year to latest).
+-- Ramp-up: a new city does not start at the full level. Year 1 starts at the share of the full level the client
+-- reaches in its own area today (its revenue, last 12 months, against its own area at the same coverage and level)
+-- and rises in equal steps to the full level by year {ramp_years}.
 CREATE OR REPLACE VIEW {gold}.vw_expansion_city AS
 WITH coverage AS (SELECT CAST(miles AS DOUBLE) AS miles FROM (VALUES {coverage_values}) AS c(miles)),
 zips AS (
@@ -260,7 +265,7 @@ counts AS (
     SELECT z.city, z.area_order, z.chosen, z.is_today, z.miles,
            sum(t.count) FILTER (WHERE ta.segment_name = 'b2b' AND t.year = {zbp_year}) AS businesses,
            sum(t.count) FILTER (WHERE ta.segment_name = 'b2b' AND t.year = {prev_year}) AS businesses_previous,
-           sum(t.count) FILTER (WHERE ta.segment_name = 'b2c') AS households
+           sum(t.count) FILTER (WHERE ta.segment_name = 'b2c' AND t.is_current) AS households
     FROM zips z
     JOIN {gold}.fact_target_market_count t USING (zip_code)
     JOIN {gold}.dim_target_market_attribute ta USING (attribute_key)
@@ -278,31 +283,58 @@ rpc AS (
            max(revenue_per_customer) FILTER (WHERE segment_name = 'b2c') AS b2c
     FROM {gold}.vw_revenue_per_customer JOIN home USING (client_location_key)
 ),
-yearly AS (
+full_level AS (
     SELECT c.*, l.level_order, l.level, c.businesses / nullif(c.businesses_previous, 0) - 1 AS growth_rate,
            l.b2b_pct / 100 * c.businesses AS b2b_customers_needed,
            l.b2c_pct / 100 * c.households AS b2c_customers_needed,
            l.b2b_pct / 100 * c.businesses * r.b2b AS year1_b2b,
            l.b2c_pct / 100 * c.households * r.b2c AS year1_b2c
     FROM counts c CROSS JOIN levels l CROSS JOIN rpc r
+),
+ramp AS (
+    SELECT coalesce(least(1.0, (SELECT sum(r.revenue_12m) FROM {gold}.vw_revenue_per_customer r JOIN home USING (client_location_key))
+                    / nullif(max(year1_b2b + year1_b2c) FILTER (WHERE is_today AND miles = {rec_miles} AND level = '{rec_level}'), 0)),
+                    1.0 / {ramp_years}) AS start_share
+    FROM full_level
+),
+years AS (
+    SELECT CAST(y AS INTEGER) AS plan_year,
+           least(1.0, ramp.start_share + (1 - ramp.start_share) * (y - 1) / greatest(1, {ramp_years} - 1)) AS ramp_share
+    FROM range(1, {years} + 1) AS r(y) CROSS JOIN ramp
+),
+yearly AS (
+    SELECT f.*, (SELECT start_share FROM ramp) AS ramp_start_share,
+           (f.year1_b2b + f.year1_b2c) AS full_level_revenue,
+           (f.year1_b2b + f.year1_b2c) * (SELECT ramp_share FROM years WHERE plan_year = 1) AS year1_ramped,
+           (SELECT sum((f.year1_b2b + f.year1_b2c) * power(1 + coalesce(f.growth_rate, 0), y.plan_year - 1) * y.ramp_share)
+            FROM years y) AS five_year_ramped
+    FROM full_level f
 )
 SELECT (SELECT any_value(client_name) FROM {gold}.dim_client_location) AS client_name,
        city, area_order, coalesce(chosen, false) AS chosen, is_today, miles, CAST(miles AS INTEGER) || ' miles' AS coverage,
        level_order, level, businesses, households, 100 * growth_rate AS growth_pct,
-       b2b_customers_needed, b2c_customers_needed, year1_b2b, year1_b2c, year1_b2b + year1_b2c AS year1_revenue,
-       (year1_b2b + year1_b2c) * (CASE WHEN growth_rate = 0 THEN {years}
-                                        ELSE (power(1 + growth_rate, {years}) - 1) / growth_rate END) AS five_year_revenue,
+       b2b_customers_needed, b2c_customers_needed, year1_b2b, year1_b2c, full_level_revenue,
+       100 * ramp_start_share AS ramp_start_pct, year1_ramped AS year1_revenue, five_year_ramped AS five_year_revenue,
+       full_level_revenue * (CASE WHEN coalesce(growth_rate, 0) = 0 THEN {years}
+                                  ELSE (power(1 + growth_rate, {years}) - 1) / growth_rate END) AS five_year_revenue_full_level,
        miles = {cmp_miles} AND level = '{cmp_level}' AS is_comparison,
        miles = {rec_miles} AND level = '{rec_level}' AS is_recommended
 FROM yearly;
 
--- Expansion Blueprint: the path to the goal for the chosen cities at the recommended coverage and level.
+-- Expansion Blueprint: the path to the goal for the chosen cities at the recommended coverage and level,
+-- with the same ramp-up as vw_expansion_city (so the years add up to its 5-year total).
 CREATE OR REPLACE VIEW {gold}.vw_expansion_path AS
 WITH chosen AS (SELECT * FROM {gold}.vw_expansion_city WHERE chosen AND is_recommended),
-years AS (SELECT CAST(y AS INTEGER) AS plan_year FROM range(1, {years} + 1) AS r(y)),
+years AS (
+    SELECT DISTINCT CAST(y AS INTEGER) AS plan_year,
+           least(1.0, c.ramp_start_pct / 100 + (1 - c.ramp_start_pct / 100) * (y - 1) / greatest(1, {ramp_years} - 1))
+               AS ramp_share
+    FROM range(1, {years} + 1) AS r(y) CROSS JOIN (SELECT max(ramp_start_pct) AS ramp_start_pct FROM chosen) c
+),
 rows AS (
     SELECT c.client_name, c.city, c.area_order, y.plan_year, 'Year ' || y.plan_year AS year_label,
-           c.year1_revenue * power(1 + c.growth_pct / 100, y.plan_year - 1) AS revenue
+           100 * y.ramp_share AS ramp_pct,
+           c.full_level_revenue * power(1 + c.growth_pct / 100, y.plan_year - 1) * y.ramp_share AS revenue
     FROM chosen c CROSS JOIN years y
 ),
 path AS (SELECT r.*,
@@ -390,9 +422,10 @@ types AS (
 buying AS (
     SELECT segment_name, count(*) AS customers, count(*) FILTER (WHERE is_ideal) AS ideal_customers,
            100.0 * sum(revenue_3y) FILTER (WHERE is_ideal) / nullif(sum(revenue_3y), 0) AS ideal_revenue_share_pct,
-           sum(revenue_12m) FILTER (WHERE is_ideal) / nullif(count(*) FILTER (WHERE is_ideal), 0)
+           -- a year's spend per customer who bought in the last 12 months (the same rule as vw_revenue_per_customer)
+           sum(revenue_12m) FILTER (WHERE is_ideal) / nullif(count(*) FILTER (WHERE is_ideal AND revenue_12m > 0), 0)
                AS ideal_revenue_per_customer_12m,
-           sum(revenue_12m) / count(*) AS revenue_per_customer_12m,
+           sum(revenue_12m) / nullif(count(*) FILTER (WHERE revenue_12m > 0), 0) AS revenue_per_customer_12m,
            median(distance_miles) FILTER (WHERE is_ideal) AS ideal_median_miles,
            median(distance_miles) AS median_miles,
            mode(purchase_pattern) FILTER (WHERE is_ideal) AS ideal_purchase_pattern
@@ -477,14 +510,15 @@ rows AS (
            1, 'In one line',
            CASE WHEN left(who, 1) IN ('a', 'e', 'i', 'o', 'u') THEN 'An ' ELSE 'A ' END || who
            || ' about ' || round(ideal_median_miles)::INTEGER || ' miles from you that buys ' || ideal_top_category
-           || ' again and again and spends ' || times || ' times what an average ' || noun || ' spends.'
+           || ' again and again and spends ' || times || ' times what an average ' || noun || ' spends in a year.'
     FROM s
     UNION ALL
     SELECT client_name, segment_name, NULL, 2, 'How they buy',
            'They are ' || pattern || ' buyers, busiest in ' || busiest_month || '. ' || ideal_top_category || ' is '
-           || round(top_category_share_pct)::INTEGER || '% of what they spend. Each spends about ' || spend
-           || ' a year. Together these ' || ideal_customers || ' customers, out of ' || customers || ', bring in '
-           || round(ideal_revenue_share_pct)::INTEGER || '% of your ' || seg_word || ' revenue.'
+           || round(top_category_share_pct)::INTEGER || '% of what they spend. Each spent about ' || spend
+           || ' in the last 12 months. Over the last 3 years, these ' || ideal_customers || ' customers, out of '
+           || customers || ', brought in ' || round(ideal_revenue_share_pct)::INTEGER || '% of your ' || seg_word
+           || ' revenue.'
     FROM s
     UNION ALL
     SELECT client_name, segment_name, NULL, 3, 'Who they are',

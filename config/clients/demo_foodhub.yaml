@@ -148,6 +148,7 @@ market:
 expansion:
   goal_revenue: 10000000    # total revenue over the years below
   years: 5
+  ramp_years: 5             # a new city rises from today's level (in your own area) to the full level by this year
   coverage_miles: [15, 20, 30, 40, 50]
   compare_at: {miles: 30, level: Remarkable}   # how the candidate cities are compared
   recommended: {miles: 30, level: Remarkable}

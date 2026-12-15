@@ -40,6 +40,11 @@ cube(`penetration_zip`, {
       type: `number`, sql: `100.0 * ${CUBE.customers} / NULLIF(${CUBE.target_market}, 0)`, title: `Penetration %`,
       meta: { dax: `DIVIDE ( 100 * [Customers], [Target market] )` },
     },
+    one_in: {
+      type: `number`, sql: `${CUBE.target_market} / NULLIF(${CUBE.customers}, 0)`, title: `One customer in`,
+      description: `Target market per customer: penetration as "1 in N".`,
+      meta: { dax: `DIVIDE ( [Target market], [Customers] )` },
+    },
   },
   dimensions: {
     row_id: { sql: `client_location || '|' || zip_code || '|' || segment_name`, type: `string`, primary_key: true },
@@ -227,6 +232,11 @@ cube(`market_share`, {
       meta: { dax: `DIVIDE ( 100 * [Your sales], [Market a year] )` },
     },
     value_per_tenth_pct: max(`market_share`, `value_per_tenth_pct`, { format: `currency`, title: `Each 0.1% of the market` }),
+    one_in: {
+      type: `number`, sql: `${CUBE.market_dollars} / NULLIF(${CUBE.your_revenue}, 0)`, title: `Market dollars per your dollar`,
+      description: `Your share as "$1 of every $N".`,
+      meta: { dax: `DIVIDE ( [Market a year], [Your sales] )` },
+    },
     market_order_min: { type: `min`, sql: `market_order`, title: `Order`, meta: { dax: `MIN ( market_share[market_order] )` } },
   },
   dimensions: {
@@ -259,6 +269,8 @@ cube(`expansion_city`, {
   measures: {
     five_year_revenue: sum(`expansion_city`, `five_year_revenue`, { format: `currency`, title: `5-year total` }),
     year1_revenue: sum(`expansion_city`, `year1_revenue`, { format: `currency`, title: `Year 1` }),
+    full_level_revenue: sum(`expansion_city`, `full_level_revenue`, { format: `currency`, title: `A year at the full level` }),
+    ramp_start_pct: max(`expansion_city`, `ramp_start_pct`, { title: `Year 1 as % of the full level` }),
     businesses: sum(`expansion_city`, `businesses`),
     households: sum(`expansion_city`, `households`, { title: `Households $75K+` }),
     growth_pct: max(`expansion_city`, `growth_pct`, { title: `Industry growth a year %` }),
@@ -291,6 +303,7 @@ cube(`expansion_path`, {
     running_total: max(`expansion_path`, `running_total`, { format: `currency`, title: `Running total` }),
     goal_revenue: max(`expansion_path`, `goal_revenue`, { format: `currency`, title: `Goal` }),
     goal_reached_year: max(`expansion_path`, `goal_reached_year`, { title: `Goal reached in year` }),
+    ramp_pct: max(`expansion_path`, `ramp_pct`, { title: `% of the full level` }),
     plan_year_min: { type: `min`, sql: `plan_year`, title: `Year order`, meta: { dax: `MIN ( expansion_path[plan_year] )` } },
   },
   dimensions: {
@@ -298,5 +311,20 @@ cube(`expansion_path`, {
     city: { sql: `city`, type: `string` },
     plan_year: { sql: `plan_year`, type: `number` },
     year_label: { sql: `year_label`, type: `string` },
+  },
+});
+
+// ---------- The takeaway: one plain sentence at the top of each report page
+
+cube(`report_takeaway`, {
+  sql_table: `gold.vw_report_takeaway`,
+  title: `Report takeaway`,
+  description: `One row per report page: the sentence that says what the page means (sql/gold/story_views.sql).`,
+  measures: {
+    reports: { type: `count`, title: `Reports`, meta: { dax: `COUNTROWS ( report_takeaway )` } },
+  },
+  dimensions: {
+    report_slug: { sql: `report_slug`, type: `string`, primary_key: true, shown: true },
+    takeaway: { sql: `takeaway`, type: `string`, title: `Takeaway` },
   },
 });

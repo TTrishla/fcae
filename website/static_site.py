@@ -31,6 +31,7 @@ from website.server import CLIENT, PAGES, render_page
 
 ROOT = Path(__file__).resolve().parent
 ALL = "All"
+TOP_ROWS = 5  # long tables show this many rows and a "Show all" button
 
 # Dashboard filters. "dim" is the column name every cube that supports the filter uses.
 FILTERS: dict[str, dict[str, Any]] = {
@@ -52,6 +53,21 @@ def eq(member: str, value: Any) -> dict[str, Any]:
     return {"member": member, "operator": "equals", "values": [str(value)]}
 
 
+def takeaway(slug: str) -> dict[str, Any]:
+    """The one plain sentence at the top of a report page (vw_report_takeaway), for every filter choice."""
+    cube = "report_takeaway"
+    return {"key": "takeaway", "type": "takeaway", "title": "", "width": 12, "cube": cube, "filters": [],
+            "value": "takeaway",
+            "query": {"dimensions": [f"{cube}.takeaway"], "filters": [eq(f"{cube}.report_slug", slug)]}}
+
+
+def report_definition(slug: str) -> dict[str, Any]:
+    """A report with its takeaway sentence on top."""
+    report = REPORTS[slug]()
+    report["rows"].insert(0, [takeaway(slug)])
+    return report
+
+
 def kpi(key: str, cube: str, measure: str, subtitle: str, fmt: str, filters: list[str],
         where: list[dict[str, Any]] | None = None, title: str = "", width: int = 3, zero: bool = False) -> dict[str, Any]:
     """A headline number. zero=True: no rows means none (e.g. no repeat revenue in Year 1), shown as 0."""
@@ -69,7 +85,8 @@ def table(key: str, title: str, cube: str, dim: tuple[str, str], columns: list[t
             "columns": [{"key": dim[0], "label": dim[1]}] + [{"key": m, "label": h, "format": f, "bar": m in bars}
                                                              for m, h, f in columns],
             "query": {"dimensions": [f"{cube}.{dim[0]}"], "measures": [f"{cube}.{m}" for m, _, _ in columns],
-                      "filters": where or [], "order": {f"{cube}.{order[0]}": order[1]}, "limit": limit}}
+                      "filters": where or [], "order": {f"{cube}.{order[0]}": order[1]}, "limit": limit},
+            "top": TOP_ROWS if limit > TOP_ROWS else 0}
 
 
 def pattern_pivot(width: int = 12) -> dict[str, Any]:
@@ -95,33 +112,35 @@ def foundation_report() -> dict[str, Any]:
             where = [eq("customer_year.analysis_year_label", f"Year {n}")]
             if kind != "total":
                 where.append(eq("customer_year.customer_type", kind.capitalize()))
-            row.append(kpi(f"{kind}_{n}", "customer_year", "revenue", f"Year {n}", "money", ["segment", "location"],
+            row.append(kpi(f"{kind}_{n}", "customer_year", "revenue", f"Year {n}", "cm", ["segment", "location"],
                            where, zero=True))
         rows.append(row)
     rows.append([text("How the business is doing, month by month",
                       "Net revenue per month; each year = 12 months ending on the latest date")])
     rows.append([{"key": "mom", "type": "line", "title": "Revenue by month, Year 1 to Year 3", "width": 12,
                   "height": 420, "cube": "sales", "filters": ["segment", "location"], "x": "month_in_year_date.month",
-                  "series": "analysis_year_label", "value": "revenue", "format": "money",
+                  "series": "analysis_year_label", "value": "revenue", "format": "cm",
                   "query": {"measures": ["sales.revenue"], "dimensions": ["sales.analysis_year_label"],
                             "timeDimensions": [{"dimension": "sales.month_in_year_date", "granularity": "month"}]}}])
     rows.append([text("Which products make the most money, and which are most popular", "Last 12 months")])
     last_12 = [eq("sales.is_last_12_months", "true")]
-    rows.append([{"key": key, "type": "hbar", "title": f"{label} by category · last 12 months", "width": 6,
-                  "height": 360, "cube": "sales", "filters": ["segment", "location"], "x": "category",
+    rows.append([{"key": key, "type": "vbar", "title": f"{label} · last 12 months", "width": 6,
+                  "height": 380, "cube": "sales", "filters": ["segment", "location"], "x": "category",
                   "value": measure, "format": fmt,
-                  "query": {"measures": [f"sales.{measure}"], "dimensions": ["sales.category"], "filters": last_12}}
-                 for key, measure, label, fmt in [("products_revenue", "revenue", "Revenue", "money"),
-                                                  ("products_popularity", "cd_pct", "Customers buying (CD %)", "pct")]])
-    rows.append([text("Buying pattern, year by year", "Darker blue = more customers")])
-    rows.append([pattern_pivot()])
+                  "query": {"measures": [f"sales.{measure}"], "dimensions": ["sales.category"], "filters": last_12,
+                            "order": {f"sales.{measure}": "desc"}}}
+                 for key, measure, label, fmt in [("products_revenue", "revenue", "Revenue by category", "cm"),
+                                                  ("products_popularity", "cd_pct",
+                                                   "Share of customers who buy each category", "pct")]])
+    rows.append([text("", "How customers buy year by year (frequent, occasional, burst or one-time) is on the "
+                      "Customer Atlas summary.")])
     return {"filters": ["segment", "location"], "filter_cube": "sales", "rows": rows}
 
 
 def summary_report() -> dict[str, Any]:
     """Customer Atlas: summary (reporting/superset/build_atlas_summary.py)."""
     seg = ["segment"]
-    status_cols = [("customers", "Customers", "int"), ("revenue", "Revenue", "money")]
+    status_cols = [("customers", "Customers", "int"), ("revenue", "Revenue", "cm")]
     return {"filters": seg, "filter_cube": "customer_status", "rows": [
         [text("Your customers at a glance", "All three years. Repeat = bought on more than one date; "
                                             "one-time = a single purchase date")],
@@ -148,12 +167,12 @@ def geography_report() -> dict[str, Any]:
     cube = "customer_geography"
     zip_level = [eq(f"{cube}.geography_level", "Zip code")]
     measures = [("customers", "Customers", "int"), ("b2b_customers", "B2B", "int"),
-                ("b2c_customers", "B2C", "int"), ("revenue", "Revenue", "money")]
+                ("b2c_customers", "B2C", "int"), ("revenue", "Revenue", "cm")]
     return {"filters": ["year", "segment", "location", "geography"], "filter_cube": cube, "rows": [
         [text("Customer map", "One pin per zip code with customers. Hover or tap a pin for its customers and "
                               "revenue. Scroll or use + and − to zoom; drag to move.", 7),
-         text("Top 10 by customers", "Zip codes, cities or states: pick one with the Geography filter. Ties go "
-                                     "to the higher revenue.", 5)],
+         text("Where most of your customers are", "Zip codes, cities or states: pick one with the Geography "
+                                                 "filter. Ties go to the higher revenue.", 5)],
         [{"key": "map", "type": "pins", "title": "", "width": 7, "height": 640, "cube": cube,
           "filters": ["year", "segment", "location"], "measures": measures,
           "query": {"dimensions": [f"{cube}.{d}" for d in ("longitude", "latitude", "zip_code", "city", "state")],
@@ -183,22 +202,29 @@ def radius_report() -> dict[str, Any]:
          kpi("revenue_half", "operating_radius", "revenue_inside_half_pct", "of revenue", "pct", loc, everyone,
              "Revenue from inside the half-customer radius"),
          kpi("furthest", "operating_radius", "furthest_miles", "miles", "d1", loc, everyone, "Furthest customer")],
-        [text("Customer density by distance band", "Darker ring = more customers per square mile. The last band "
-                                                   "covers at least 85% of customers where the data allows.")],
+        [text("Customer density by distance band", "Darker ring = more customers in each 100 square miles. The "
+                                                   "last band covers at least 85% of customers where the data allows.")],
         [{"key": "rings", "type": "rings", "title": "", "width": 6, "height": 560, "cube": band, "filters": loc,
-          "value": "density", "format": "d2", "value_label": "Customers per sq mile",
-          "query": {"dimensions": [f"{band}.ring_polygon", f"{band}.band_label"], "measures": [f"{band}.density"],
+          "value": "density_100", "format": "d1", "value_label": "Customers per 100 sq miles",
+          "query": {"dimensions": [f"{band}.ring_polygon", f"{band}.band_label"], "measures": [f"{band}.density_100"],
                     "filters": [{"member": f"{band}.ring_polygon", "operator": "set"}],
                     "order": {f"{band}.outer_miles_or_last": "asc"}}},
          table("bands", "", band, ("band_label", "Band"),
                [("outer_miles", "Outer edge (miles)", "int"), ("customers_in_band", "Customers", "int"),
                 ("band_share_pct", "Share", "pct"), ("coverage_pct", "Coverage", "pct"),
-                ("density", "Per sq mile", "d2")], loc, ("outer_miles_or_last", "asc"), 6, 560, limit=10)],
-        [text("Revenue by distance band", "Net revenue from the customers in each band")],
-        [{"key": "band_revenue", "type": "vbar", "title": "", "width": 12, "height": 380, "cube": band,
-          "filters": loc, "x": "band_label", "value": "revenue_in_band", "format": "money",
-          "query": {"dimensions": [f"{band}.band_label"], "measures": [f"{band}.revenue_in_band"],
-                    "order": {f"{band}.outer_miles_or_last": "asc"}}}],
+                ("density_100", "Per 100 sq miles", "d1")], loc, ("outer_miles_or_last", "asc"), 6, 560,
+               limit=10)],
+        [text("Revenue by distance band", "The bands are different widths, so each is shown per 100 square miles: "
+                                          "a fair way to compare near and far", 6),
+         text("Revenue in each band", "Net revenue from the customers in each band, all three years", 6)],
+        [{"key": "band_revenue", "type": "vbar", "title": "", "width": 6, "height": 380, "cube": band,
+          "filters": loc, "x": "band_label", "value": "revenue_100", "format": "cm",
+          "query": {"dimensions": [f"{band}.band_label"], "measures": [f"{band}.revenue_100"],
+                    "filters": [{"member": f"{band}.ring_polygon", "operator": "set"}],
+                    "order": {f"{band}.outer_miles_or_last": "asc"}}},
+         table("band_revenue_table", "", band, ("band_label", "Band"),
+               [("revenue_in_band", "Revenue", "cm"), ("band_area", "Area (sq miles)", "int")], loc,
+               ("outer_miles_or_last", "asc"), 6, 380, limit=10)],
         [text("Reach by segment and by year", "Distance within which half and 85% of the customers are")],
         [reach("segments", "Segment"), reach("years", "Year")],
     ]}
@@ -237,12 +263,13 @@ def competitors_report() -> dict[str, Any]:
              title="Change since the first year"),
          kpi("last_year", "competitor_change", "change_last_year_pct", "change in competitors", "spct", [],
              title="Change in the last year"),
-         kpi("average", "competitor_type", "sales_per_business", "sales a year, metro area", "money", [], closest,
+         kpi("average", "competitor_type", "sales_per_business", "sales a year, metro area", "cm", [], closest,
              "Average produce wholesaler")],
-        [text("Are they growing?", "Grocery and food wholesalers inside your radius, by year (Census ZIP Code "
-                                   "Business Patterns, NAICS 4244)", 6),
+        [text("Are they growing?", "Grocery and food wholesalers inside your radius, by year (US Census ZIP Code "
+                                   "Business Patterns). Years without Census figures are left as gaps", 6),
          text("Where they are", "Darker = more competitors in the zip code. Hover for your customers there", 6)],
-        [vbar("trend", "competitor_trend", "year_label", "competitors", "int", ("year_min", "asc"), 6, 520),
+        [{**vbar("trend", "competitor_trend", "year_label", "competitors", "int", ("year_min", "asc"), 6, 520),
+          "x_years": True},
          {"key": "heatmap", "type": "pins", "title": "", "width": 6, "height": 520, "cube": zip_cube, "filters": [],
           "shade": "competitors", "measures": [("competitors", "Competitors", "int"),
                                                ("customers", "Your customers", "int")],
@@ -250,9 +277,9 @@ def competitors_report() -> dict[str, Any]:
                     "measures": [f"{zip_cube}.competitors", f"{zip_cube}.customers"]}}],
         [text("How big they are", "Competitors in the metro area by type, from the 2022 Economic Census. The fresh "
                                   "produce wholesalers are your closest competitors")],
-        [table("types", "", "competitor_type", ("competitor_type", "Official name (NAICS code)"),
-               [("businesses", "Businesses", "int"), ("sales", "Sales a year", "money"),
-                ("sales_per_business", "Average per business", "money"), ("employees", "Employees", "int")],
+        [table("types", "", "competitor_type", ("competitor_type", "Official name (industry code)"),
+               [("businesses", "Businesses", "int"), ("sales", "Sales a year", "cm"),
+                ("sales_per_business", "Average per business", "cm"), ("employees", "Employees", "int")],
                [], ("figure_order_min", "asc"), 12, 0)],
         [note("Fewer competitors means less competition for the same customers. Competitors are also the businesses "
               "you could buy to grow faster (see Expansion Blueprint).")],
@@ -266,20 +293,22 @@ def standard_report() -> dict[str, Any]:
     return {"filters": [], "filter_cube": cube, "rows": [
         [text("Industry standard: what a business like yours makes",
               "Your revenue next to food hubs and wholesalers, and the gap in dollars")],
-        [kpi("you", cube, "revenue", "last 12 months", "money", [], [eq(order, 0)], "Your revenue"),
-         kpi("median", cube, "revenue", "2025 National Food Hub Survey", "money", [],
+        [kpi("you", cube, "revenue", "last 12 months", "cm", [], [eq(order, 0)], "Your revenue"),
+         kpi("median", cube, "revenue", "2025 National Food Hub Survey", "cm", [],
              [eq(f"{cube}.is_target", "true")], "Median food hub"),
-         kpi("gap", cube, "gap_a_year", "more a year", "money", [], [eq(f"{cube}.is_target", "true")],
+         kpi("gap", cube, "gap_a_year", "more a year", "cm", [], [eq(f"{cube}.is_target", "true")],
              "Your gap to the median"),
-         kpi("small", cube, "revenue", "fewer than 5 staff, in your state", "money", [], [eq(order, 21)],
+         kpi("small", cube, "revenue", "fewer than 5 staff, in your state", "cm", [], [eq(order, 21)],
              "Small produce wholesaler")],
         [text("What a typical business like yours makes", "Revenue a year")],
-        [vbar("compare", cube, "standard", "revenue", "money", ("standard_order_min", "asc"),
-              where=[{"member": order, "operator": "notEquals", "values": ["12"]}])],
+        [{**vbar("compare", cube, "standard", "revenue", "cm", ("standard_order_min", "asc"),
+                 where=[{"member": order, "operator": "notEquals", "values": ["12"]}]),
+          "log": True, "scale_note": "Each step up the scale is 10 times the one below, so your column stays "
+                                     "visible next to businesses many times bigger. Read the dollar labels."}],
         [text("Your gap, in dollars", "How much more you would make a year at each standard, and over 5 years")],
         [table("gaps", "", cube, ("standard", "Standard"),
-               [("revenue", "Revenue a year", "money"), ("gap_a_year", "Your gap a year", "money"),
-                ("gap_over_years", "Gap over 5 years", "money")], [], ("standard_order_min", "asc"), 12, 0,
+               [("revenue", "Revenue a year", "cm"), ("gap_a_year", "Your gap a year", "cm"),
+                ("gap_over_years", "Gap over 5 years", "cm")], [], ("standard_order_min", "asc"), 12, 0,
                [{"member": order, "operator": "gt", "values": ["10"]},
                 {"member": order, "operator": "lt", "values": ["30"]}])],
         [note("Gap over 5 years = gap a year × 5, before growth. The median food hub is the fair target; wholesalers "
@@ -287,9 +316,8 @@ def standard_report() -> dict[str, Any]:
               "$400K, so its gap is an upper bound. Sources: 2025 National Food Hub Survey (MSU); Census Statistics "
               "of US Businesses 2022; 2022 Economic Census.")],
         [text("Industry penetration", "What share of the market food hubs usually reach")],
-        [note("Approved. No free source counts the customers of food hubs, so industry penetration by zip code is "
-              "not available. Until paid industry data is added, the industry standard on this page (revenue) "
-              "replaces it. Agreed with you on 12 December 2026 and recorded on the strategy approval form.")],
+        [note("No free source counts how many customers food hubs have, so this page compares revenue instead. "
+              "Industry penetration can be added later from paid industry data.")],
     ]}
 
 
@@ -300,19 +328,20 @@ def share_report() -> dict[str, Any]:
 
     def markets(key: str, segment: str, header: str) -> dict[str, Any]:
         return table(key, "", cube, ("market", "Market"),
-                     [("market_dollars", header, "money"), ("share_pct", "Your share", "p4")], [],
+                     [("market_dollars", header, "cm"), ("share_pct", "Your share", "p4")], [],
                      ("market_order_min", "asc"), 6, 0, [eq(f"{cube}.segment_name", segment)])
     return {"filters": [], "filter_cube": cube, "rows": [
         [text("Your share: how much of the market you have",
               "The market in dollars, your sales against it, and what each share is worth")],
-        [kpi("market", cube, "market_dollars", "metro area, sales a year", "money", [], main,
+        [kpi("market", cube, "market_dollars", "metro area, sales a year", "cm", [], main,
              "Fresh produce wholesale market"),
-         kpi("sales", cube, "your_revenue", "B2B, last 12 months", "money", [], main, "Your business sales"),
-         kpi("share", cube, "share_pct", "of the fresh produce market", "p3", [], main, "Your share"),
-         kpi("tenth", cube, "value_per_tenth_pct", "a year", "money", [], main, "Each 0.1% of the market")],
+         kpi("sales", cube, "your_revenue", "B2B, last 12 months", "cm", [], main, "Your business sales"),
+         kpi("share", cube, "one_in", "spent with fresh produce wholesalers is yours", "dollar_in", [], main,
+             "Your share"),
+         kpi("tenth", cube, "value_per_tenth_pct", "a year", "cm", [], main, "Each 0.1% of the market")],
         [text("What each share of the market is worth",
               "Business (B2B) revenue a year at each share of the fresh produce wholesale market")],
-        [vbar("scenarios", "share_scenario", "scenario", "revenue", "money", ("revenue", "asc"))],
+        [vbar("scenarios", "share_scenario", "scenario", "revenue", "cm", ("revenue", "asc"))],
         [text("Business customers (B2B)", "Grocers, restaurants and schools buy fresh produce from wholesalers", 6),
          text("Household customers (B2C)", "Households earning $75K+ inside your radius: what they spend on food "
                                            "a year", 6)],
@@ -344,10 +373,10 @@ def penetration_report() -> dict[str, Any]:
         [text("Penetration: how much of your market you reach",
               "Your customers as a share of the target market in each zip code, graded against your own best zip "
               "codes. Use the Segment filter to switch between businesses (B2B) and households (B2C)")],
-        [kpi("b2b", pz, "penetration_pct", "of target businesses", "p2", [], [eq(f"{pz}.segment_name", "b2b")],
-             "B2B penetration"),
-         kpi("b2c", pz, "penetration_pct", "of households $75K+", "p3", [], [eq(f"{pz}.segment_name", "b2c")],
-             "B2C penetration"),
+        [kpi("b2b", pz, "one_in", "target businesses is your customer", "onein", [],
+             [eq(f"{pz}.segment_name", "b2b")], "Businesses you reach"),
+         kpi("b2c", pz, "one_in", "households earning $75K+ is your customer", "onein", [],
+             [eq(f"{pz}.segment_name", "b2c")], "Households you reach"),
          kpi("zips", pz, "zips_with_customers", "the rest are white space", "int", [], title="Zip codes with customers"),
          kpi("zips_all", pz, "zips_in_area", "with a zip code centre inside the radius", "int", [],
              title="Zip codes in your radius")],
@@ -372,9 +401,9 @@ def penetration_report() -> dict[str, Any]:
           "query": {"dimensions": ["penetration_band.band_label"],
                     "measures": ["penetration_band.penetration_pct", "penetration_band.average_benchmark_pct"],
                     "order": {"penetration_band.band_order_min": "asc"}}}],
-        [note("Excluded from the benchmark only: zip codes with no customers come back in Potential below, where "
-              "they are often the biggest opportunities. Unusually high = above the upper quartile + 1.5 × IQR. "
-              "Benchmark method agreed with you on 12 December 2026.")],
+        [note("Zip codes with no customers are left out of the benchmark only: they come back in Potential below, "
+              "where they are often the biggest opportunities. A few zip codes with a share far above the rest are "
+              "also left out, so they don't set a bar no one else could reach.")],
         [text("Your strongest zip codes", "Penetration and the level each zip code reaches")],
         [text_table("strongest", pz, [("zip_label", "Zip code"), ("level_reached", "Level")], "penetration_pct",
                     [{"member": f"{pz}.zip_penetration_pct", "operator": "gt", "values": ["0"]}], 12,
@@ -383,11 +412,11 @@ def penetration_report() -> dict[str, Any]:
                     desc=True, limit=10, filters=seg)],
         [text("Potential in your area", "Extra revenue a year if every zip code inside your radius reached each "
                                         "level, including zip codes with no customers yet")],
-        [vbar("potential", "potential_zip", "level", "potential", "money", ("level_order_min", "asc"), 6, 420, seg),
+        [vbar("potential", "potential_zip", "level", "potential", "cm", ("level_order_min", "asc"), 6, 420, seg),
          table("potential_zips", "Where the potential is (at the highest level)", "potential_zip",
                ("zip_label", "Zip code"),
                [("distance_miles", "Miles", "d1"), ("customers", "Customers", "int"),
-                ("potential", "Potential a year", "money")], seg, ("potential", "desc"), 6, 420,
+                ("potential", "Potential a year", "cm")], seg, ("potential", "desc"), 6, 420,
                [eq("potential_zip.level_order", 1)], 10, ("potential",))],
         [note("Potential = level penetration × target market × revenue per customer − revenue already earned there "
               "(never below 0).")],
@@ -401,11 +430,11 @@ def goal_report() -> dict[str, Any]:
     return {"filters": [], "filter_cube": ec, "rows": [
         [text("Your goal: revenue over the next 5 years",
               "Which two cities could get you there, from the same target market and benchmark as your area today")],
-        [kpi("goal", "expansion_path", "goal_revenue", "revenue over the next 5 years", "money", [], title="Your goal",
+        [kpi("goal", "expansion_path", "goal_revenue", "revenue over the next 5 years", "cm", [], title="Your goal",
              width=4),
-         kpi("today", "industry_standard", "revenue", "revenue, last 12 months", "money", [],
+         kpi("today", "industry_standard", "revenue", "revenue, last 12 months", "cm", [],
              [eq("industry_standard.standard_order", 0)], "Today", 4),
-         kpi("recommended", "expansion_path", "running_total", "5-year total from the chosen cities", "money", [],
+         kpi("recommended", "expansion_path", "running_total", "5-year total from the chosen cities", "cm", [],
              title="Recommended setup", width=4)],
         [text("Which cities could get you there",
               "5-year revenue each city could bring at the comparison level and coverage (set in your plan)")],
@@ -415,12 +444,13 @@ def goal_report() -> dict[str, Any]:
                                      "(B2B); households earning $75K+ (B2C). Your area today is shown for comparison")],
         [table("compare", "", ec, ("city", "City"),
                [("businesses", "Businesses", "int"), ("households", "Households $75K+", "int"),
-                ("growth_pct", "Industry growth a year", "sp1"), ("year1_revenue", "Year 1", "money"),
-                ("five_year_revenue", "5-year total", "money")], [], ("five_year_revenue", "desc"), 12, 0,
+                ("growth_pct", "Industry growth a year", "sp1"), ("year1_revenue", "Year 1", "cm"),
+                ("five_year_revenue", "5-year total", "cm")], [], ("five_year_revenue", "desc"), 12, 0,
                comparison)],
-        [note("Industry growth = change in the number of target businesses from 2022 to 2023 (Census ZIP Code "
-              "Business Patterns). Year 1 = level penetration × target market × revenue per customer; each later "
-              "year grows by the industry growth rate.")],
+        [note("Industry growth = change in the number of target businesses from 2022 to 2023 (US Census ZIP Code "
+              "Business Patterns). A new city starts at the share of the full level you reach in your own area "
+              "today, and rises in equal steps to the full level by year 5. Full level = level penetration × target "
+              "market × revenue per customer, growing each year with the industry.")],
         [text("Why these two cities", "The biggest markets within a day's drive of your warehouse")],
         [note("Size: the two biggest target markets in the comparison. Growth: both are growing. Each needs its own "
               "warehouse. Together they make the most of any pair, so the goal is reachable at a level you already "
@@ -446,9 +476,14 @@ def path_report() -> dict[str, Any]:
     return {"filters": [], "filter_cube": ec, "rows": [
         [text("The path to the goal: how much you cover and how deep you go",
               "The chosen cities together, year by year, and what it takes")],
-        [kpi("total", ep, "running_total", "from the chosen cities", "money", [], title="5-year total", width=4),
-         kpi("coverage", ec, "miles_min", "miles around each city centre", "int", [], recommended, "Coverage", 4),
-         kpi("reached", ep, "goal_reached_year", "year of the plan", "int", [], title="Goal reached", width=4)],
+        [kpi("total", ep, "running_total", "from the chosen cities", "cm", [], title="5-year total", width=3),
+         kpi("coverage", ec, "miles_min", "miles around each city centre", "int", [], recommended, "Coverage", 3),
+         kpi("start", ec, "ramp_start_pct", "of the full level in year 1, rising to 100% by year 5", "pct", [],
+             recommended, "Gradual start", 3),
+         kpi("reached", ep, "goal_reached_year", "year of the plan (– = not within 5 years)", "int", [],
+             title="Goal reached", width=3)],
+        [note("Read with care. Each city starts where you are in your own area today and reaches the full level by "
+              "year 5. A slower start than that pushes the goal further out.")],
         [text("How much you cover and how deep you go",
               "5-year revenue from each city for each coverage and benchmark level. Darker = more")],
         [heat(i, c) for i, c in enumerate(cities)],
@@ -467,15 +502,14 @@ def path_report() -> dict[str, Any]:
         [table("takes", "", ec, ("city", "City"),
                [("b2b_customers_needed", "Businesses needed", "int"), ("businesses", "Businesses in reach", "int"),
                 ("b2c_customers_needed", "Households needed", "int"), ("households", "Households in reach", "int"),
-                ("year1_revenue", "Year 1 revenue", "money"), ("five_year_revenue", "5-year total", "money")],
+                ("year1_revenue", "Year 1 (gradual start)", "cm"),
+                ("full_level_revenue", "A year at the full level", "cm"), ("five_year_revenue", "5-year total", "cm")],
                [], ("city_order_min", "asc"), 12, 0, [*recommended, eq(f"{ec}.chosen", "true")])],
-        [note("Read with care. The formula assumes each city reaches the level in year 1. A slower start pushes the "
-              "goal past year 5.")],
         [text("Action items", "How to get there faster")],
         [note("Open a warehouse in each city. Buy a wholesaler (acquisition partner) in each city to start with "
               "customers. Team up with caterers, bakeries and cold-chain trucking (strategic partners). Start with "
               "the best zip codes in each city. You approve the cities, coverage, benchmark level and growth source "
-              "on the strategy approval form.")],
+              "before the work starts.")],
     ]}
 
 
@@ -490,7 +524,8 @@ def text_table(key: str, cube: str, dims: list[tuple[str, str]], order: str, whe
                        + [{"key": m, "label": h, "format": f, "bar": False} for m, h, f in shown],
             "query": {"dimensions": [f"{cube}.{d}" for d, _ in dims],
                       "measures": list(dict.fromkeys([f"{cube}.{m}" for m, _, _ in shown] + [f"{cube}.{order}"])),
-                      "filters": where, "order": {f"{cube}.{order}": "desc" if desc else "asc"}, "limit": limit}}
+                      "filters": where, "order": {f"{cube}.{order}": "desc" if desc else "asc"}, "limit": limit},
+            "top": TOP_ROWS if limit > TOP_ROWS else 0}
 
 
 def profile(key: str, segment: str, width: int, intro: bool = False) -> dict[str, Any]:
@@ -512,7 +547,7 @@ def personas_report() -> dict[str, Any]:
         [text("What an ideal customer is worth", "Revenue a year per customer, last 12 months", 6),
          text("How to use this", "", 6)],
         [{"key": "spend", "type": "bars", "title": "", "width": 6, "height": 420, "cube": "persona", "filters": [],
-          "x": "segment_name", "upper": "segment_name", "format": "money",
+          "x": "segment_name", "upper": "segment_name", "format": "cm",
           "values": [("ideal_revenue_per_customer_12m", "Ideal customer"),
                      ("revenue_per_customer_12m", "Average customer")],
           "query": {"dimensions": ["persona.segment_name"],
@@ -535,10 +570,10 @@ def cross_selling_report() -> dict[str, Any]:
               "Products your customers often buy together, and who buys one but not yet the other (last 3 years)")],
         [kpi("customers", cc, "customers", "buy one product, not yet another", "int", [],
              title="Customers to offer something new", width=4),
-         kpi("current", cc, "customers", "tagged Referral current customer", "int", [],
-             [eq(f"{cc}.referral_tag", "Referral current customer")], "Current customers", 4),
-         kpi("previous", cc, "customers", "tagged Referral previous customer: win them back", "int", [],
-             [eq(f"{cc}.referral_tag", "Referral previous customer")], "Previous customers", 4)],
+         kpi("current", cc, "customers", "of them bought in the last 12 months (first-time buyers included)", "int",
+             [], [eq(f"{cc}.last_12_months", "Bought in the last 12 months")], "Buying now", 4),
+         kpi("previous", cc, "customers", "of them have not bought in the last 12 months: win them back", "int", [],
+             [eq(f"{cc}.last_12_months", "No purchase in 12 months")], "Not buying now", 4)],
         [text("The 10 biggest gaps", "Customers who buy the first product but not the second. The longer the "
                                      "column, the more customers to offer it to")],
         [gaps],
@@ -550,7 +585,8 @@ def cross_selling_report() -> dict[str, Any]:
         [text("What to offer each customer", "The product most often bought with what they already buy. Previous "
                                              "customers are a reason to call them back")],
         [text_table("offers", cc, [("customer_name", "Customer"), ("segment_name", "Segment"),
-                                   ("customer_type", "Type"), ("referral_tag", "Tag"), ("product_to_offer", "Offer"),
+                                   ("customer_type", "Type"), ("last_12_months", "Last 12 months"),
+                                   ("product_to_offer", "Offer"),
                                    ("because_they_buy", "Because they buy")], "attach_rate_pct", [], 12,
                     [("attach_rate_pct", "Bought together by", "pct")], desc=True, limit=25)],
         [note("The 25 strongest offers. Your full list has an offer for every customer who is missing a product.")],
@@ -563,7 +599,7 @@ def partners_report() -> dict[str, Any]:
 
     def kind(k: str) -> list[dict[str, Any]]:
         return [eq(f"{pz}.partner_kind", k)]
-    top = [("potential_at_top_level", "Untapped revenue a year", "money"), ("customers", "Your customers there", "int"),
+    top = [("potential_at_top_level", "Untapped revenue a year", "cm"), ("customers", "Your customers there", "int"),
            ("businesses", "Candidates", "int")]
     return {"filters": [], "filter_cube": pz, "rows": [
         [text("Partners: grow faster with other businesses",
@@ -576,13 +612,13 @@ def partners_report() -> dict[str, Any]:
         [text("Who they are", "Businesses of each type inside your radius (US Census ZIP Code Business Patterns, "
                               "latest year)", 6),
          text("Where they are", "Darker = more candidates. Hover a zip code for its untapped revenue", 6)],
-        [text_table("types", "partner_type", [("partner_kind", "Kind"), ("official_name", "Official name (NAICS code)")],
+        [text_table("types", "partner_type", [("partner_kind", "Kind"), ("official_name", "Official name (industry code)")],
                     "businesses", [], 6, [("businesses", "Candidates", "int"),
                                           ("businesses_in_top_10_zips", "In your 10 priority zip codes", "int")],
                     desc=True),
          {"key": "map", "type": "pins", "title": "", "width": 6, "height": 520, "cube": pz, "filters": [],
           "shade": "businesses", "measures": [("businesses", "Candidates", "int"),
-                                              ("potential_at_top_level", "Untapped revenue a year", "money")],
+                                              ("potential_at_top_level", "Untapped revenue a year", "cm")],
           "query": {"dimensions": [f"{pz}.{d}" for d in ("longitude", "latitude", "zip_code", "city", "state")],
                     "measures": [f"{pz}.businesses", f"{pz}.potential_at_top_level"]}}],
         [text("Where to look first", "Zip codes with the most untapped revenue at your top benchmark level come "
@@ -733,9 +769,9 @@ def build(out: Path, base: str, cube: Cube, settings: Settings | None = None) ->
     for path in PAGES:
         written.append(page_file(out, path))
         write(written[-1], render_page(path, base=base, static=True))
-    for slug, report in REPORTS.items():
+    for slug in REPORTS:
         written.append(out / "data" / f"{slug}.json")
-        write(written[-1], json.dumps(report_data(cube, report()), separators=(",", ":")))
+        write(written[-1], json.dumps(report_data(cube, report_definition(slug)), separators=(",", ":")))
         print(f"  {slug}: data written")
     libs = settings.static_site["libraries"]
     write(out / "assets" / "check.js", (ROOT / "static" / "check.js").read_text().replace("{{DUCKDB_WASM}}",

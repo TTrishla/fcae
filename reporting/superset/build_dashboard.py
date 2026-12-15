@@ -24,7 +24,7 @@ WEBSITE_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]  # pages al
 
 RED = "#991B1B"  # headers
 YEAR_COLOURS = {"Year 1": "#A9CBF5", "Year 2": "#0EA5E9", "Year 3": "#1D4ED8"}
-LABEL_COLOURS = {**YEAR_COLOURS, "Revenue": "#1D4ED8", "Customers buying (CD %)": "#60A5FA"}
+LABEL_COLOURS = {**YEAR_COLOURS, "Revenue": "#1D4ED8", "Share of customers who buy it": "#60A5FA"}
 # Every dashboard: big numbers at one readable size. Superset sizes them by the space left under the title,
 # so a title on two lines made them tiny.
 DASHBOARD_CSS = """
@@ -128,7 +128,7 @@ def chart_specs(ds: dict[str, int]) -> list[dict[str, Any]]:
                             "orderby": [[revenue, False]]}})
     last_12 = [where("is_last_12_months", "==", True)]
     for key, sql, label in [("products_revenue", "MEASURE(revenue)", "Revenue"),
-                            ("products_popularity", "MEASURE(cd_pct)", "Customers buying (CD %)")]:
+                            ("products_popularity", "MEASURE(cd_pct)", "Share of customers who buy it")]:
         m = metric(sql, label)
         specs.append({"key": key, "title": f"{label} by category · last 12 months", "dataset": "sales",
                       "viz": "echarts_timeseries_bar",

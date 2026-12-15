@@ -92,7 +92,8 @@ cube(`distance_band`, {
       meta: { dax: `DIVIDE ( [Customers within], [All customers] ) * 100` },
     },
     revenue_in_band: {
-      type: `sum`, sql: `revenue`, filters: [{ sql: `${CUBE}.in_band` }], format: `currency`,
+      // CASE, not a filter: a band with no customers in it shows $0, not an empty value
+      type: `sum`, sql: `CASE WHEN ${CUBE}.in_band THEN revenue ELSE 0 END`, format: `currency`,
       title: `Revenue in band`,
       meta: { dax: `CALCULATE ( SUM ( distance_band[revenue] ), distance_band[in_band] = TRUE () )` },
     },
@@ -113,6 +114,18 @@ cube(`distance_band`, {
       type: `number`, sql: `${customers_in_band} / NULLIF(${band_area}, 0)`,
       title: `Customers per sq mile`,
       meta: { dax: `DIVIDE ( [Customers in band], [Band area (sq mi)] )` },
+    },
+    density_100: {
+      type: `number`, sql: `100.0 * ${customers_in_band} / NULLIF(${band_area}, 0)`,
+      title: `Customers per 100 sq miles`,
+      description: `Density on a scale people can picture: customers in each 100 square miles of the band.`,
+      meta: { dax: `DIVIDE ( 100 * [Customers in band], [Band area (sq mi)] )` },
+    },
+    revenue_100: {
+      type: `number`, sql: `100.0 * ${revenue_in_band} / NULLIF(${band_area}, 0)`, format: `currency`,
+      title: `Revenue per 100 sq miles`,
+      description: `Revenue for each 100 square miles of the band, so wide and narrow bands compare fairly.`,
+      meta: { dax: `DIVIDE ( 100 * [Revenue in band], [Band area (sq mi)] )` },
     },
   },
   dimensions: {

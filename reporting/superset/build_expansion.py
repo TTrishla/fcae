@@ -62,9 +62,10 @@ def goal(api: Superset) -> str:
                                      "schools (B2B); households earning $75K+ (B2C). Your area today is shown "
                                      "for comparison")],
         [chart("compare", 12, 48)],
-        [note("Industry growth = change in the number of target businesses from 2022 to 2023 (Census ZIP Code "
-              "Business Patterns). Year 1 = level penetration × target market × revenue per customer; each later "
-              "year grows by the industry growth rate.", 12, 8)],
+        [note("Industry growth = change in the number of target businesses from 2022 to 2023 (US Census ZIP Code "
+              "Business Patterns). A new city starts at the share of the full level you reach in your own area "
+              "today, and rises in equal steps to the full level by year 5. Full level = level penetration × target "
+              "market × revenue per customer, growing each year with the industry.", 12, 9)],
         [text("Why these two cities", "The biggest markets within a day's drive of your warehouse")],
         [note("Size: the two biggest target markets in the comparison. Growth: both are growing. Each needs its "
               "own warehouse. Together they make the most of any pair, so the goal is reachable at a level you "
@@ -108,7 +109,8 @@ def path(api: Superset) -> str:
         table("takes", "What it takes", "expansion_city", [("city", "City")],
               [("b2b_customers_needed", "Businesses needed", ",.0f"), ("businesses", "Businesses in reach", ",.0f"),
                ("b2c_customers_needed", "Households needed", ",.0f"), ("households", "Households in reach", ",.0f"),
-               ("year1_revenue", "Year 1 revenue", "$,.0f"), ("five_year_revenue", "5-year total", "$,.0f")],
+               ("year1_revenue", "Year 1 (gradual start)", "$,.0f"),
+               ("full_level_revenue", "A year at the full level", "$,.0f"), ("five_year_revenue", "5-year total", "$,.0f")],
               order="city_order_min", filters=[*recommended, where("chosen", "==", True)]),
     ]
     width = 12 // max(1, len(cities))
@@ -124,14 +126,14 @@ def path(api: Superset) -> str:
         [text("Year by year", "Revenue from each city every year, and the running total against the goal")],
         [chart("years", 6, 55), chart("running", 6, 55)],
         [text("What it takes", "Customers each city needs at the recommended level and coverage")],
+        [note("<b>Read with care.</b> Each city starts where you are in your own area today and reaches the full "
+              "level by year 5. A slower start than that pushes the goal further out.", 12, 6)],
         [chart("takes", 12, 30)],
-        [note("<b>Read with care.</b> The formula assumes each city reaches the level in year 1. A slower start "
-              "pushes the goal past year 5.", 12, 7)],
         [text("Action items", "How to get there faster")],
         [note("Open a warehouse in each city. Buy a wholesaler (acquisition partner) in each city to start with "
               "customers. Team up with caterers, bakeries and cold-chain trucking (strategic partners). Start with "
               "the best zip codes in each city. You approve the cities, coverage, benchmark level and growth source "
-              "on the strategy approval form.", 12, 9)],
+              "before the work starts.", 12, 9)],
     ]
     return publish(api, title, slug, finish(specs, ds), rows_layout(title, rows), lambda charts: [])
 

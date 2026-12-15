@@ -30,7 +30,8 @@ MARKET_VIEWS = ["vw_benchmark_level_setting", "vw_revenue_per_customer", "vw_mar
                 "vw_benchmark_level", "vw_penetration_zip_level", "vw_penetration_band", "vw_potential_zip",
                 "vw_competitor_trend", "vw_competitor_change", "vw_competitor_zip", "vw_competitor_type",
                 "vw_industry_standard", "vw_market_share", "vw_share_scenario", "vw_expansion_city",
-                "vw_expansion_path", "vw_ideal_customer", "vw_persona", "vw_persona_story", "vw_partner_zip", "vw_partner_type"]
+                "vw_expansion_path", "vw_ideal_customer", "vw_persona", "vw_persona_story", "vw_partner_zip", "vw_partner_type",
+                "vw_report_takeaway"]
 STORY_VIEWS = ["vw_home_story", "vw_home_story_points"]  # the Home page story, exported as JSON
 FOUNDATION_VIEWS = ["vw_data_foundation_summary", "vw_data_checks", "vw_sample_upload"]  # for the website, exported as JSON
 GOLD_TABLES = ["dim_date", "dim_customer_segment", "dim_location", "dim_client_location", "dim_customer",
@@ -116,6 +117,7 @@ def market_params(settings: Settings, client: dict[str, Any]) -> dict[str, str]:
         "percentiles": ", ".join(f"{float(l['percentile']):g}" for l in levels),
         "iqr": f"{float(market['benchmark']['outlier_iqr']):g}", "average_level": average,
         "years": str(int(expansion["years"])), "goal": f"{float(expansion['goal_revenue']):g}",
+        "ramp_years": str(max(1, int(expansion.get("ramp_years", expansion["years"])))),
         "coverage_values": values([(float(m),) for m in expansion["coverage_miles"]]),
         "rec_miles": f"{float(expansion['recommended']['miles']):g}", "rec_level": expansion["recommended"]["level"],
         "cmp_miles": f"{float(expansion['compare_at']['miles']):g}", "cmp_level": expansion["compare_at"]["level"],
