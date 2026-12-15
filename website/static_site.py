@@ -371,8 +371,9 @@ def penetration_report() -> dict[str, Any]:
                     ("penetration_pct", "Penetration", "p3")]
     return {"filters": seg, "filter_cube": pz, "rows": [
         [text("Penetration: how much of your market you reach",
-              "Your customers as a share of the target market in each zip code, graded against your own best zip "
-              "codes. Use the Segment filter to switch between businesses (B2B) and households (B2C)")],
+              "Customers who bought in the last 12 months as a share of the target market in each zip code, graded "
+              "against your own best zip codes. Use the Segment filter to switch between businesses (B2B) and "
+              "households (B2C)")],
         [kpi("b2b", pz, "one_in", "target businesses is your customer", "onein", [],
              [eq(f"{pz}.segment_name", "b2b")], "Businesses you reach"),
          kpi("b2c", pz, "one_in", "households earning $75K+ is your customer", "onein", [],

@@ -100,6 +100,8 @@ def path(api: Superset) -> str:
         kpi("total", "5-year total", "expansion_path", "running_total", "$,.0f", "from the chosen cities"),
         kpi("coverage", "Coverage", "expansion_city", "miles_min", ",.0f", "miles around each city centre",
             recommended),
+        kpi("start", "Gradual start", "expansion_city", "ramp_start_pct", ",.0f",
+            "% of the full level in year 1, rising to 100% by year 5", recommended),
         kpi("reached", "Goal reached", "expansion_path", "goal_reached_year", ",.0f", "year of the plan"),
         *(heatmap(f"city_{i}", city) for i, city in enumerate(cities)),
         columns_chart("years", "Revenue from each city, every year", "expansion_path", "year_label",
@@ -117,7 +119,7 @@ def path(api: Superset) -> str:
     rows = [
         [text("The path to the goal: how much you cover and how deep you go",
               "The chosen cities together, year by year, and what it takes")],
-        [chart("total", 4, 24), chart("coverage", 4, 24), chart("reached", 4, 24)],
+        [chart("total", 3, 24), chart("coverage", 3, 24), chart("start", 3, 24), chart("reached", 3, 24)],
         [text("How much you cover and how deep you go",
               "5-year revenue from each city for each coverage and benchmark level. Darker = more")],
         [chart(f"city_{i}", width, 40) for i in range(len(cities))],

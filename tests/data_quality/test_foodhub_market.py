@@ -28,13 +28,16 @@ def test_target_market_follows_config(gold_run, db, foodhub) -> None:
 
 
 def test_market_zip_customers_reconcile(gold_run, db) -> None:
-    """Customers in radius zip codes plus customers elsewhere = every buyer."""
+    """Customers in radius zip codes plus customers elsewhere = every buyer of the last 12 months."""
     inside = db(f"SELECT sum(customers) FROM {G}.vw_market_zip")[0][0]
     zips = db(f"SELECT DISTINCT zip_code FROM {G}.vw_market_zip")
     outside = db(f"""SELECT count(DISTINCT f.customer_key) FROM {G}.fact_transaction f
                      JOIN {G}.dim_customer c USING (customer_key) JOIN {G}.dim_location l ON l.location_key = c.location_key
-                     WHERE f.amount > 0 AND l.zip_code NOT IN (SELECT zip_code FROM {G}.vw_market_zip)""")[0][0]
-    buyers = db(f"SELECT count(DISTINCT customer_key) FROM {G}.fact_transaction WHERE amount > 0")[0][0]
+                     JOIN {G}.dim_date d USING (date_key)
+                     WHERE f.amount > 0 AND d.is_last_12_months
+                       AND l.zip_code NOT IN (SELECT zip_code FROM {G}.vw_market_zip)""")[0][0]
+    buyers = db(f"""SELECT count(DISTINCT f.customer_key) FROM {G}.fact_transaction f JOIN {G}.dim_date d USING (date_key)
+                    WHERE f.amount > 0 AND d.is_last_12_months""")[0][0]
     assert zips and inside + outside == buyers
 
 

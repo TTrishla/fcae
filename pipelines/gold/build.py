@@ -116,6 +116,7 @@ def market_params(settings: Settings, client: dict[str, Any]) -> dict[str, str]:
         "levels_values": values([(i, l["level"], l["percentile"]) for i, l in enumerate(levels, 1)]),
         "percentiles": ", ".join(f"{float(l['percentile']):g}" for l in levels),
         "iqr": f"{float(market['benchmark']['outlier_iqr']):g}", "average_level": average,
+        "penetration_months": str(max(0, int(market["benchmark"].get("penetration_months", 12)))),
         "years": str(int(expansion["years"])), "goal": f"{float(expansion['goal_revenue']):g}",
         "ramp_years": str(max(1, int(expansion.get("ramp_years", expansion["years"])))),
         "coverage_values": values([(float(m),) for m in expansion["coverage_miles"]]),

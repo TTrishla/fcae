@@ -98,3 +98,15 @@ def test_last_page_asks_for_an_email(gold_run, settings, foodhub) -> None:
     assert "mailto" not in render(data, "", "your-turn", "")  # no address set: nothing shown
     assert "mailto" not in render(data, "", "your-turn", "x@y\"><script>")  # only a real address
     assert settings.contact["email"] == "thakurta@mail.uc.edu"
+
+
+def test_rabbit_shows_the_approval_form_only_at_the_end(gold_run, settings, foodhub) -> None:
+    """The small rabbit in the corner of the last scene says the plan is agreed on a form before the final
+    reports; no other page carries it."""
+    data = story(settings, foodhub)
+    end = render(data, "", "your-turn")
+    assert end.count('data-role="helper"') == 1
+    assert "Strategic approval form" in end
+    assert "Before we build your final reports, we agree the plan together on this form." in end
+    for key, *_ in PAGES[:-1]:
+        assert 'data-role="helper"' not in render(data, "", key)

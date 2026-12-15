@@ -102,6 +102,7 @@ market:
          official_name: "Household Income in the Past 12 Months: $75,000 and over"}
   benchmark:                # levels = percentiles of penetration over zip codes with customers (approved rule)
     outlier_iqr: 1.5        # zip codes above Q3 + 1.5 x IQR are excluded from the benchmark
+    penetration_months: 12  # customers counted for penetration: bought in the last 12 months, like revenue (0 = all data)
     levels:
       - {level: Remarkable, percentile: 0.9}
       - {level: Excellent, percentile: 0.8}

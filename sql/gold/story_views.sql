@@ -208,7 +208,7 @@ FROM (
     UNION ALL
     SELECT 'industry-penetration',
            'You reach about 1 in ' || {gold}.round2(b2b) || ' target businesses and 1 in ' || {gold}.round2(b2c)
-           || ' target households inside your radius.'
+           || ' target households inside your radius, counting customers who bought in the last 12 months.'
     FROM pen
     UNION ALL
     SELECT 'expansion-goal',

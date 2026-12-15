@@ -8,6 +8,7 @@ Usage (Superset and Cube running): make superset-dashboard
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import uuid
@@ -215,6 +216,34 @@ def grid_positions(rows: list[list[dict[str, Any]]], title: str) -> dict[str, An
     return pos
 
 
+def takeaway_html(api: Superset, slug: str) -> str:
+    """The page's takeaway sentence (vw_report_takeaway through Cube), as a Markdown cell. Read when the
+    dashboard is built, so rebuild the dashboards after the gold build. Empty if the page has none."""
+    ds_id = dataset_ids(api, ["report_takeaway"])["report_takeaway"]
+    q = {"columns": ["report_slug", "takeaway"], "metrics": [metric("MEASURE(reports)", "n")],
+         "filters": [where("report_slug", "==", slug)]}
+    rows = api.post("/api/v1/chart/data", json.loads(query_context(
+        {"params": {"viz_type": "table", "datasource": f"{ds_id}__table"}, "query": q}, ds_id)))["result"][0]["data"]
+    if not rows:
+        return ""
+    return (f'<div style="padding:10px 14px;border-left:4px solid {RED};background:#F7F8FA">'
+            f'<p style="font-size:18px;line-height:1.5;margin:0;color:#16181D">{html.escape(rows[0]["takeaway"])}</p>'
+            '</div>')
+
+
+def with_takeaway(positions: dict[str, Any], text: str) -> dict[str, Any]:
+    """Put the takeaway sentence in a full-width row above everything else on the dashboard."""
+    if not text:
+        return positions
+    row_id, item_id = "ROW-takeaway", "MARKDOWN-takeaway"
+    positions[row_id] = {"type": "ROW", "id": row_id, "children": [item_id], "parents": ["ROOT_ID", "GRID_ID"],
+                         "meta": {"background": "BACKGROUND_TRANSPARENT"}}
+    positions[item_id] = {**markdown(text, 12, 10), "id": item_id, "children": [],
+                          "parents": ["ROOT_ID", "GRID_ID", row_id]}
+    positions["GRID_ID"]["children"].insert(0, row_id)
+    return positions
+
+
 def native_filter(name: str, column: str, ds_id: int) -> dict[str, Any]:
     """A dashboard filter. Every dataset has a column of this name, so it narrows every chart."""
     return {"id": f"NATIVE_FILTER-{column}", "name": name, "filterType": "filter_select", "type": "NATIVE_FILTER",
@@ -247,7 +276,8 @@ def build() -> str:
             "datasource_type": "table", "params": json.dumps(spec["params"]),
             "query_context": query_context(spec, ds_id), "dashboards": [dash_id]})["id"]
         titles[spec["key"]] = spec["title"]
-    positions = layout(charts, titles)  # Superset links the charts listed in "positions" to the dashboard
+    # Superset links the charts listed in "positions" to the dashboard
+    positions = with_takeaway(layout(charts, titles), takeaway_html(api, SLUG))
     api.put(f"/api/v1/dashboard/{dash_id}", {"position_json": json.dumps(positions), "css": DASHBOARD_CSS,
                                              "json_metadata": json.dumps({**metadata, "positions": positions})})
 
@@ -288,7 +318,7 @@ def publish(api: Superset, title: str, slug: str, specs: list[dict[str, Any]],
         titles[spec["key"]] = spec["title"]
     meta = {"color_scheme": "fcae_blues", "refresh_frequency": 0, "cross_filters_enabled": False,
             "native_filter_configuration": filters_fn(charts), **(metadata or {})}
-    positions = layout_fn(charts, titles)
+    positions = with_takeaway(layout_fn(charts, titles), takeaway_html(api, slug))
     api.put(f"/api/v1/dashboard/{dash_id}", {"position_json": json.dumps(positions), "css": DASHBOARD_CSS,
                                              "json_metadata": json.dumps({**meta, "positions": positions})})
     api.post(f"/api/v1/dashboard/{dash_id}/embedded", {"allowed_domains": WEBSITE_ORIGINS})

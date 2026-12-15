@@ -101,6 +101,12 @@ def tilted(spec: Spec, degrees: int = 30) -> Spec:
     return spec
 
 
+def log_scale(spec: Spec) -> Spec:
+    """A log value axis, for columns many times apart (a small business next to much bigger ones)."""
+    spec["params"].update({"logAxis": True, "minorSplitLine": False})
+    return spec
+
+
 def finish(specs: list[Spec], ds: dict[str, int]) -> list[Spec]:
     for spec in specs:
         spec["params"].update({"viz_type": spec["viz"], "datasource": f"{ds[spec['dataset']]}__table"})
@@ -211,9 +217,9 @@ def standard(api: Superset) -> str:
         kpi("gap", "Your gap to the median", "industry_standard", "gap_a_year", "$,.0f", "more a year", target),
         kpi("small", "Small produce wholesaler", "industry_standard", "revenue", "$,.0f",
             "fewer than 5 staff, in your state", small),
-        columns_chart("compare", "What a typical business like yours makes", "industry_standard", "standard",
-                      [("revenue", "Revenue a year")], "$,.0f", order="standard_order_min",
-                      filters=[where("standard_order", "!=", 12)]),
+        log_scale(columns_chart("compare", "What a typical business like yours makes", "industry_standard",
+                                "standard", [("revenue", "Revenue a year")], "$,.3s", order="standard_order_min",
+                                filters=[where("standard_order", "!=", 12)])),
         table("gaps", "Your gap, in dollars", "industry_standard",
               [("standard", "Standard"), ("source", "Source")],
               [("revenue", "Revenue a year", "$,.0f"), ("gap_a_year", "Your gap a year", "$,.0f"),
@@ -225,7 +231,9 @@ def standard(api: Superset) -> str:
         [text("Industry standard: what a business like yours makes",
               "Your revenue next to food hubs and wholesalers, and the gap in dollars")],
         [chart("you", 3, 24), chart("median", 3, 24), chart("gap", 3, 24), chart("small", 3, 24)],
-        [text("What a typical business like yours makes", "Revenue a year")],
+        [text("What a typical business like yours makes",
+              "Revenue a year. Each step up the scale is 10 times the one below, so your column stays visible "
+              "next to businesses many times bigger. Read the dollar labels")],
         [chart("compare", 12, 60)],
         [text("Your gap, in dollars", "How much more you would make a year at each standard, and over 5 years")],
         [chart("gaps", 12, 36)],
@@ -249,7 +257,8 @@ def share(api: Superset) -> str:
         kpi("market", "Fresh produce wholesale market", "market_share", "market_dollars", "$,.0f",
             "metro area, sales a year", main_b2b),
         kpi("sales", "Your business sales", "market_share", "your_revenue", "$,.0f", "B2B, last 12 months", main_b2b),
-        kpi("share", "Your share", "market_share", "share_pct", ",.3f", "% of the fresh produce market", main_b2b),
+        kpi("share", "Your share: $1 in every", "market_share", "one_in", "$,.2s",
+            "spent with fresh produce wholesalers is yours", main_b2b),
         kpi("tenth", "Each 0.1% of the market", "market_share", "value_per_tenth_pct", "$,.0f", "a year", main_b2b),
         columns_chart("scenarios", "What each share of the market is worth", "share_scenario", "scenario",
                       [("revenue", "Revenue a year")], "$,.0f", order="revenue"),
@@ -307,10 +316,10 @@ def penetration(api: Superset) -> str:
     with_customers = [where("zip_penetration_pct", ">", 0)]
     top_level = [where("level_order", "==", 1)]
     specs = [
-        kpi("b2b", "B2B penetration", "penetration_zip", "penetration_pct", ",.2f", "% of target businesses",
-            [where("segment_name", "==", "b2b")]),
-        kpi("b2c", "B2C penetration", "penetration_zip", "penetration_pct", ",.3f", "% of households $75K+",
-            [where("segment_name", "==", "b2c")]),
+        kpi("b2b", "Businesses you reach: 1 in", "penetration_zip", "one_in", ",.2s",
+            "target businesses is your customer", [where("segment_name", "==", "b2b")]),
+        kpi("b2c", "Households you reach: 1 in", "penetration_zip", "one_in", ",.2s",
+            "households earning $75K+ is your customer", [where("segment_name", "==", "b2c")]),
         kpi("zips", "Zip codes with customers", "penetration_zip", "zips_with_customers", ",.0f",
             "the rest are white space"),
         kpi("zips_all", "Zip codes in your radius", "penetration_zip", "zips_in_area", ",.0f", "with a zip code centre "
@@ -351,8 +360,9 @@ def penetration(api: Superset) -> str:
     ]
     rows = [
         [text("Penetration: how much of your market you reach",
-              "Your customers as a share of the target market in each zip code, graded against your own best zip "
-              "codes. Use the Segment filter to switch between businesses (B2B) and households (B2C)")],
+              "Customers who bought in the last 12 months as a share of the target market in each zip code, "
+              "graded against your own best zip codes. Use the Segment filter to switch between businesses (B2B) "
+              "and households (B2C)")],
         [chart("b2b", 3, 24), chart("b2c", 3, 24), chart("zips", 3, 24), chart("zips_all", 3, 24)],
         [text("Penetration by zip code", "Colour = the level each zip code reaches. Hover: customers, target "
                                          "market, penetration", 6, 12),

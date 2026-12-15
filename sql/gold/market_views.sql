@@ -1,6 +1,8 @@
 -- Industry Analysis and Expansion Blueprint views, on the gold market tables (market_tables.sql) and the
 -- star schema. Gold computes every number; the semantic model only sums and filters these rows.
--- Customers = buyers (a positive line, any year) by their zip code. Revenue = net, last 12 months.
+-- Customers = buyers (a positive line) by their zip code, in the last {penetration_months} months (0 = all the data;
+-- config market.benchmark.penetration_months, default 12, so customers and revenue cover the same year).
+-- Revenue = net, last 12 months.
 -- Penetration = customers / target market in a zip code, as a percent.
 -- Benchmark (approved 2026-12-12): percentiles of penetration over the zip codes with customers, after
 -- excluding unusually high ones (above Q3 + {iqr} x IQR). Zip codes with no customers stay in for potential.
@@ -42,10 +44,17 @@ market AS (
 buyers AS (
     SELECT f.client_location_key, l.zip_code, s.segment_name, count(DISTINCT f.customer_key) AS customers
     FROM {gold}.fact_transaction f
+    JOIN {gold}.dim_date d USING (date_key)
     JOIN {gold}.dim_customer c USING (customer_key)
     JOIN {gold}.dim_location l ON l.location_key = c.location_key
     JOIN {gold}.dim_customer_segment s USING (segment_key)
-    WHERE f.amount > 0 GROUP BY ALL
+    WHERE f.amount > 0
+      -- 12 months = the same days as revenue (is_last_12_months)
+      AND CASE WHEN {penetration_months} = 0 THEN true
+               WHEN {penetration_months} = 12 THEN d.is_last_12_months
+               ELSE d.date > (SELECT max(d2.date) FROM {gold}.fact_transaction f2 JOIN {gold}.dim_date d2 USING (date_key))
+                             - INTERVAL ({penetration_months}) MONTH END
+    GROUP BY ALL
 ),
 revenue AS (
     SELECT f.client_location_key, l.zip_code, s.segment_name, sum(f.amount) AS revenue_12m
