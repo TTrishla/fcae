@@ -13,6 +13,7 @@ import random
 import re
 from typing import Any
 
+from website.story import rabbit
 from website.story.town import (BLUE, GROUND, H, RED, W, boxes, cloud, cold_truck, house, link, road, school, shop,
                                 sky, small_wholesaler, tag, tree, truck, park, warehouse)
 
@@ -387,7 +388,8 @@ def s8(f: Facts) -> str:
         for k, (kk, tt, c) in enumerate([("Buy", f"a smaller wholesaler in {c1}", GOLD), ("Partner", f"with a caterer in {c2}", GREEN),
                                          ("Win back", f"the {f.i('previous_customers')} customers who have gone quiet", RED), ("Sell more", "products your customers buy together", BLUE)])) + "</div>"
     t = text("Chapter 4 · Expansion Blueprint", "Then we show where to grow, and what it is worth.", "", (0, 0, 0))
-    t += '<div class="row8"><div class="nums">' + num(count(f.millions("five_year_total"), "$", "M", 2), "over 5 years, two new cities", .5) + num(f"Year {f.i('goal_year')}", f"the ${goal:g}M goal is passed", .7) + "</div>" + cols + "</div>" + acts
+    t += '<div class="row8"><div class="nums">' + num(count(f.millions("five_year_total"), "$", "M", 2), "over 5 years, two new cities", .5) + (num(f"Year {f.i('goal_year')}", f"the ${goal:g}M goal is passed", .7) if f.facts.get("goal_year") is not None
+       else num(f"{f.i('goal_share_pct')}%", f"of the ${goal:g}M goal in 5 years, with a gradual start", .7)) + "</div>" + cols + "</div>" + acts
     return scene("s8", 320, f'<div class="txt">{t}</div>' + art(b, f"The road runs to {c1} and {c2}; skylines rise", "#BFE3F5", "#FEF3C7"))
 
 
@@ -400,7 +402,7 @@ def s9(f: Facts) -> str:
     t += H_("div", f.write_to_us(), .6, "up", 'id="write-to-us"') if f.email else ""
     t += H_("div", "<span><b>1</b> Check your data</span><span><b>2</b> We talk, you approve the plan</span><span><b>3</b> You get your growth plan</span>", .65, "up").replace('class="a up"', 'class="a up steps"')
     t += H_("p", "The full report: every chart and number for this demo business, from Data Foundation to Expansion.", .75, "up").replace('class="a up"', 'class="a up lede"')
-    return scene("s9", 180, f'<div class="txt center">{t}</div>' + art(b, "Sunset over the town", "#FDBA74", "#FDE68A"), "linear-gradient(180deg,#FFF7ED,#fff)")
+    return scene("s9", 180, f'<div class="txt center">{t}</div>' + art(b, "Sunset over the town", "#FDBA74", "#FDE68A") + rabbit.helper(), "linear-gradient(180deg,#FFF7ED,#fff)")
 
 
 CSS = """
@@ -537,7 +539,7 @@ def render(story: dict[str, Any], book_url: str = "", part: str = "home", email:
     nxt = f'<a class="next" href="{PAGES[i + 1][1]}">{next_label} →</a>' if next_label else ""
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{html.escape(title)}</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">'
-            f'<style>{CSS}</style></head><body>{header}<main>{body}</main>'
+            f'<style>{CSS}{rabbit.CSS}</style></head><body>{header}<main>{body}</main>'
             f'<footer style="padding:28px 6vw 80px;font-size:13px;color:#98A2B3">FCAE · Foundation, Customer Atlas, Expansion. Demo data: {html.escape(f.name)} is a fictional business.</footer>'
             f'<nav class="storynav" aria-label="Story">{prev}{nxt}</nav>'
             f'<script>{JS}</script></body></html>')

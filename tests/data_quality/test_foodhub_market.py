@@ -28,13 +28,16 @@ def test_target_market_follows_config(gold_run, db, foodhub) -> None:
 
 
 def test_market_zip_customers_reconcile(gold_run, db) -> None:
-    """Customers in radius zip codes plus customers elsewhere = every buyer."""
+    """Customers in radius zip codes plus customers elsewhere = every buyer of the last 12 months."""
     inside = db(f"SELECT sum(customers) FROM {G}.vw_market_zip")[0][0]
     zips = db(f"SELECT DISTINCT zip_code FROM {G}.vw_market_zip")
     outside = db(f"""SELECT count(DISTINCT f.customer_key) FROM {G}.fact_transaction f
                      JOIN {G}.dim_customer c USING (customer_key) JOIN {G}.dim_location l ON l.location_key = c.location_key
-                     WHERE f.amount > 0 AND l.zip_code NOT IN (SELECT zip_code FROM {G}.vw_market_zip)""")[0][0]
-    buyers = db(f"SELECT count(DISTINCT customer_key) FROM {G}.fact_transaction WHERE amount > 0")[0][0]
+                     JOIN {G}.dim_date d USING (date_key)
+                     WHERE f.amount > 0 AND d.is_last_12_months
+                       AND l.zip_code NOT IN (SELECT zip_code FROM {G}.vw_market_zip)""")[0][0]
+    buyers = db(f"""SELECT count(DISTINCT f.customer_key) FROM {G}.fact_transaction f JOIN {G}.dim_date d USING (date_key)
+                    WHERE f.amount > 0 AND d.is_last_12_months""")[0][0]
     assert zips and inside + outside == buyers
 
 
@@ -153,3 +156,24 @@ def test_expansion_today_row_is_own_radius(gold_run, db, foodhub) -> None:
                [radius, radius])[0]
     market = dict(db(f"SELECT segment_name, sum(target_market) FROM {G}.vw_market_zip GROUP BY 1"))
     assert today == (radius, market["b2b"], market["b2c"])
+
+
+def test_expansion_ramp_adds_up(gold_run, db) -> None:
+    """The gradual start: year 1 is below the full level, the path's years add up to the 5-year totals."""
+    rows = db(f"SELECT year1_revenue, full_level_revenue, ramp_start_pct, five_year_revenue, five_year_revenue_full_level "
+              f"FROM {G}.vw_expansion_city WHERE chosen AND is_recommended")
+    assert rows
+    for year1, full, start, five, five_full in rows:
+        assert 0 < start <= 100
+        assert year1 == pytest.approx(full * start / 100)
+        assert five <= five_full + 1e-6
+    path_total = db(f"SELECT max(running_total) FROM {G}.vw_expansion_path")[0][0]
+    cities_total = db(f"SELECT sum(five_year_revenue) FROM {G}.vw_expansion_city WHERE chosen AND is_recommended")[0][0]
+    assert path_total == pytest.approx(cities_total)
+
+
+def test_every_report_has_a_takeaway(gold_run, db) -> None:
+    from website.static_site import REPORTS
+    rows = dict(db(f"SELECT report_slug, takeaway FROM {G}.vw_report_takeaway"))
+    assert set(REPORTS) <= set(rows)
+    assert all(t and "None" not in t and len(t) < 260 for t in rows.values()), rows
