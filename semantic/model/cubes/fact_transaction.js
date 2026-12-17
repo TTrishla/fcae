@@ -8,6 +8,8 @@ cube(`fact_transaction`, {
   joins: {
     dim_customer: { relationship: `many_to_one`, sql: `${CUBE}.customer_key = ${dim_customer}.customer_key` },
     dim_product_services: { relationship: `many_to_one`, sql: `${CUBE}.product_key = ${dim_product_services}.product_key` },
+    // The segment of each sale (a customer can buy in several); dim_customer -> segment is the customer's latest.
+    dim_customer_segment: { relationship: `many_to_one`, sql: `${CUBE}.segment_key = ${dim_customer_segment}.segment_key` },
     dim_date: { relationship: `many_to_one`, sql: `${CUBE}.date_key = ${dim_date}.date_key` },
     dim_client_location: {
       relationship: `many_to_one`,
@@ -64,6 +66,7 @@ cube(`fact_transaction`, {
   dimensions: {
     transaction_id: { sql: `transaction_id`, type: `string`, primary_key: true, shown: true },
     invoice_id: { sql: `invoice_id`, type: `string` },
+    project_id: { sql: `project_id`, type: `string`, description: `Groups instalment invoices into one project (NULL if none).` },
     client_name: { sql: `client_name`, type: `string` },
   },
 });

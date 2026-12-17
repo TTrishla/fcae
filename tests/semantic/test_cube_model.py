@@ -124,11 +124,12 @@ def test_all_buyers_ignores_category_filter(cube, db) -> None:
 
 
 def test_all_buyers_respects_segment(cube, db) -> None:
+    """The sales view's segment is the segment of each sale (fact_transaction.segment_key)."""
     rows = cube({"measures": ["sales.all_buyers"], "dimensions": ["sales.segment_name", "sales.category"]})
     per_segment = {r["segment_name"]: int(r["all_buyers"]) for r in rows}
     expected = dict(db(f"""
         SELECT s.segment_name, count(DISTINCT f.customer_key) FROM {G}.fact_transaction f
-        JOIN {G}.dim_customer c USING (customer_key) JOIN {G}.dim_customer_segment s USING (segment_key)
+        JOIN {G}.dim_customer_segment s ON s.segment_key = f.segment_key
         WHERE f.amount > 0 GROUP BY 1"""))
     assert per_segment == expected
 
@@ -187,7 +188,7 @@ def test_distance_band_total_respects_segment(cube, db) -> None:
                  "dimensions": ["distance_band.segment_name", "distance_band.band_order"]})
     expected = dict(db(f"""
         SELECT s.segment_name, count(DISTINCT f.customer_key) FROM {G}.fact_transaction f
-        JOIN {G}.dim_customer c USING (customer_key) JOIN {G}.dim_customer_segment s USING (segment_key)
+        JOIN {G}.dim_customer c USING (customer_key) JOIN {G}.dim_customer_segment s ON s.segment_key = c.segment_key
         WHERE f.amount > 0 GROUP BY 1"""))
     for r in rows:
         assert int(r["all_customers"]) == expected[r["segment_name"]]
@@ -281,3 +282,33 @@ def test_standard_share_and_expansion_cubes_match_gold(cube, db) -> None:
     expected = db(f"SELECT plan_year, sum(revenue), max(running_total) FROM {G}.vw_expansion_path GROUP BY 1 ORDER BY 1")
     assert [(int(r["plan_year"]), float(r["revenue"]), float(r["running_total"])) for r in path] == [
         (y, pytest.approx(v), pytest.approx(t)) for y, v, t in expected]
+
+
+def test_product_and_segment_cubes_match_gold(cube, db) -> None:
+    rows = cube({"measures": ["product_potential.potential"],
+                 "dimensions": ["product_potential.segment_name", "product_potential.category", "product_potential.level"]})
+    expected = {(s, c, l): p for s, c, l, p in db(
+        f"SELECT segment_name, category, level, sum(potential) FROM {G}.vw_product_potential GROUP BY ALL")}
+    assert {(r["segment_name"], r["category"], r["level"]): pytest.approx(float(r["potential"])) for r in rows} == expected
+    arc = cube({"measures": ["arc_cd.arc", "arc_cd.cd_pct", "arc_cd.revenue_per_unit"],
+                "dimensions": ["arc_cd.segment_name", "arc_cd.category"]})
+    expected = {(seg, cat): (a, c, u) for seg, cat, a, c, u in db(
+        f"SELECT segment_name, category, arc, cd_pct, revenue_per_unit FROM {G}.vw_arc_cd")}
+    assert {(r["segment_name"], r["category"]): (pytest.approx(float(r["arc"])), pytest.approx(float(r["cd_pct"])),
+            pytest.approx(float(r["revenue_per_unit"]))) for r in arc} == expected
+    value = cube({"measures": ["arc_cd.revenue_per_unit"], "dimensions": ["arc_cd.segment_name"],
+                  "filters": [{"member": "arc_cd.segment_name", "operator": "notEquals", "values": ["All segments"]}]})
+    expected = dict(db(f"SELECT segment_name, revenue_per_customer FROM {G}.vw_revenue_per_customer"))
+    assert {r["segment_name"]: pytest.approx(float(r["revenue_per_unit"])) for r in value} == expected
+    coverage = cube({"measures": ["data_coverage.months_of_data"], "dimensions": ["data_coverage.data_flag"]})
+    assert [(int(r["months_of_data"]), r["data_flag"]) for r in coverage] == db(
+        f"SELECT months_of_data, data_flag FROM {G}.vw_data_coverage")
+    radius = cube({"measures": ["operating_radius_setting.radius_miles"],
+                   "dimensions": ["operating_radius_setting.location_name"]})
+    assert [(r["location_name"], float(r["radius_miles"])) for r in radius] == db(
+        f"SELECT location_name, radius_miles FROM {G}.vw_operating_radius_setting")
+    year1 = cube({"measures": ["expansion_city_segment.year1_revenue"], "dimensions": ["expansion_city_segment.city"],
+                  "filters": [{"member": "expansion_city_segment.level", "operator": "equals", "values": ["Remarkable"]},
+                              {"member": "expansion_city_segment.miles", "operator": "equals", "values": ["30"]}]})
+    expected = dict(db(f"SELECT city, year1_revenue FROM {G}.vw_expansion_city WHERE level = 'Remarkable' AND miles = 30"))
+    assert {r["city"]: pytest.approx(float(r["year1_revenue"])) for r in year1} == expected

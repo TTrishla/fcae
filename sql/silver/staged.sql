@@ -1,5 +1,5 @@
 -- Bronze -> typed, trimmed rows. One row per bronze row; nothing dropped here.
--- Placeholders: {bronze_table}, {channel_case}, {customer_type}
+-- Placeholders: {bronze_table}, {channel_case}, {customer_type}, {project_id}
 CREATE OR REPLACE TEMP VIEW staged AS
 SELECT
     b._source_file                                   AS source_file,
@@ -9,6 +9,7 @@ SELECT
     ROW_NUMBER() OVER (PARTITION BY b._row_hash, b._source_system
                        ORDER BY b._source_file, b._file_row_number) AS dup_rank,
     trim(b.invoice_id)                               AS invoice_id,
+    {project_id}                                     AS project_id,
     trim(b.line_id)                                  AS line_id_text,
     TRY_CAST(trim(b.line_id) AS INTEGER)             AS line_id,
     trim(b.invoice_date)                             AS invoice_date_text,

@@ -43,3 +43,22 @@ SELECT
     quantity
 FROM {bronze_table}
 ORDER BY _source_system, _file_row_number;
+
+-- How much history the data covers, for every report: "Based on N months of data" and a flag. The analysis window
+-- is always the last 12 months; this view only reports, it never changes a number (silver warns the same way).
+-- months_of_data = days from the first to the last transaction date (inclusive) / 30.44, rounded.
+-- Flag: red under 12 months (not enough data for an annual analysis), green at 12, purple over 12.
+CREATE OR REPLACE VIEW {gold}.vw_data_coverage AS
+WITH bounds AS (
+    SELECT any_value(client_name) AS client_name, min(date) AS first_date, max(date) AS last_date
+    FROM {gold}.dim_date
+),
+m AS (SELECT *, CAST(round((last_date - first_date + 1) / 30.44) AS INTEGER) AS months_of_data FROM bounds)
+SELECT client_name, first_date, last_date, months_of_data,
+       round(months_of_data / 12.0, 1) AS years_of_data,
+       CASE WHEN months_of_data < 12 THEN 'red' WHEN months_of_data = 12 THEN 'green' ELSE 'purple' END AS data_flag,
+       CASE WHEN months_of_data < 12 THEN 'Not enough data for an annual analysis'
+            WHEN months_of_data = 12 THEN 'A full year of data'
+            ELSE 'More than a year of data; the figures use the last 12 months' END AS data_flag_label,
+       'Based on ' || months_of_data || ' months of data' AS data_note
+FROM m;

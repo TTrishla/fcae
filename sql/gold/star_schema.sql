@@ -1,6 +1,7 @@
 -- Gold: star schema built from the silver table.
 -- Products are analysed at category level only (no sub-category in gold until confirmed).
--- Placeholders: {silver_table}, {gold}, {client_name}, {region}, {client_locations_values}
+-- Placeholders: {silver_table}, {gold}, {client_name}, {region}, {client_locations_values}, {segments_values}
+-- dim_customer.segment_key is the customer's latest segment; fact_transaction.segment_key is the segment of each sale.
 
 -- analysis_year: 12-month periods (365 days) ending on the latest transaction date.
 -- The latest one is the highest number (Year 3 with 3 years of data) and matches the
@@ -38,22 +39,33 @@ SELECT
 FROM days CROSS JOIN bounds b
 ORDER BY date_key;
 
+-- Segments from the client config (any names, in the configured order), then any segment found in the data
+-- that the config does not list (value basis customer; silver warns about it). value_basis = the unit of ARC and CD:
+-- customer, transaction or project (docs/build/step-03-segments-arc-penetration.md).
 CREATE OR REPLACE TABLE {gold}.dim_customer_segment AS
+WITH configured AS (
+    SELECT CAST(segment_order AS INTEGER) AS segment_order, segment_name, segment_description, value_basis
+    FROM (VALUES {segments_values}) AS s(segment_order, segment_name, segment_description, value_basis)
+),
+unlisted AS (
+    SELECT DISTINCT customer_segment AS segment_name FROM {silver_table}
+    WHERE customer_segment NOT IN (SELECT segment_name FROM configured)
+)
 SELECT
     '{client_name}'                                   AS client_name,
-    CAST(ROW_NUMBER() OVER (ORDER BY customer_segment) AS INTEGER) AS segment_key,
-    customer_segment                                  AS segment_name,
-    CASE customer_segment
-        WHEN 'b2b' THEN 'Business customers (wholesale invoicing)'
-        WHEN 'b2c' THEN 'Households ordering online'
-    END                                               AS segment_description
-FROM (SELECT DISTINCT customer_segment FROM {silver_table}) AS s
+    CAST(segment_order AS INTEGER)                    AS segment_key,
+    segment_name, segment_description, value_basis
+FROM configured
+UNION ALL
+SELECT '{client_name}', CAST((SELECT count(*) FROM configured) + ROW_NUMBER() OVER (ORDER BY segment_name) AS INTEGER),
+       segment_name, upper(segment_name), 'customer'
+FROM unlisted
 ORDER BY segment_key;
 
 -- The client's own locations (from the client config).
 CREATE OR REPLACE TEMP TABLE client_location_config AS
 SELECT * FROM (VALUES {client_locations_values})
-    AS c(location_name, location_type, address, zip_code, city, state);
+    AS c(location_name, location_type, address, zip_code, city, state, radius_miles);
 
 -- Customer and client addresses share one location dimension.
 CREATE OR REPLACE TABLE {gold}.dim_location AS
@@ -83,7 +95,8 @@ SELECT
     CAST(ROW_NUMBER() OVER (ORDER BY c.location_name) AS INTEGER) AS client_location_key,
     c.location_name,
     c.location_type,
-    l.location_key
+    l.location_key,
+    CAST(c.radius_miles AS DOUBLE)                    AS radius_miles  -- confirmed operating radius (radius file); NULL = not yet
 FROM client_location_config AS c
 JOIN {gold}.dim_location AS l ON l.address = c.address
 ORDER BY client_location_key;
@@ -130,10 +143,13 @@ SELECT
     c.customer_key,
     p.product_key,
     cl.client_location_key,
+    s.segment_key,                                    -- the segment of this sale (a customer can buy in several)
+    t.project_id,                                     -- degenerate: groups instalment invoices into a project
     t.revenue                                         AS amount,
     t.quantity
 FROM {silver_table} AS t
 JOIN {gold}.dim_customer AS c ON c.customer_id = t.customer_id
+JOIN {gold}.dim_customer_segment AS s ON s.segment_name = t.customer_segment
 JOIN {gold}.dim_product_services AS p ON p.category = t.product_service_category
 JOIN {gold}.dim_client_location AS cl ON cl.location_name = t.client_location
 ORDER BY date_key, transaction_id;

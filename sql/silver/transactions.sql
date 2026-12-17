@@ -39,6 +39,7 @@ SELECT
     z.longitude,
     CASE WHEN z.latitude IS NOT NULL THEN 'zip' ELSE 'none' END AS geocode_level,
     a.invoice_id                                     AS invoice_number,
+    a.project_id,
     a.line_id,
     a.invoice_date,
     a.product_service_category,

@@ -88,3 +88,68 @@ def home_story_file(settings: Settings, client: dict[str, Any]) -> Path:
 def website_export_file(settings: Settings, client: dict[str, Any]) -> Path:
     """Data Foundation summary for the website: <exports_dir>/<database>/website/foundation_summary.json."""
     return settings.exports_dir / client["warehouse"]["database"] / "website" / "foundation_summary.json"
+
+
+VALUE_BASES = ("customer", "transaction", "project")  # the unit of ARC and CD (docs/build/step-03-...)
+
+
+def client_segments(client: dict[str, Any]) -> list[dict[str, Any]]:
+    """The client's customer segments in order: segment, label, value_basis.
+
+    From the `segments` section; without one, the segment names the channel mapping produces (value basis
+    customer). Any names and any number of segments; a project basis needs silver.project_id_column.
+    """
+    configured = client.get("segments")
+    if not configured:
+        names = dict.fromkeys(client.get("silver", {}).get("customer_segment_by_channel", {}).values())
+        configured = [{"segment": n} for n in names]
+    out, seen = [], set()
+    for s in configured:
+        name = str(s["segment"]).strip().lower()
+        basis = str(s.get("value_basis", "customer")).lower()
+        if not name or name in seen:
+            raise ValueError(f"segments: segment names must be unique and not empty ({name!r})")
+        if basis not in VALUE_BASES:
+            raise ValueError(f"segments: {name}: value_basis must be one of {list(VALUE_BASES)}, not {basis!r}")
+        if basis == "project" and not client.get("silver", {}).get("project_id_column"):
+            raise ValueError(f"segments: {name}: value_basis project needs silver.project_id_column")
+        seen.add(name)
+        out.append({"segment": name, "label": s.get("label") or name.upper(), "value_basis": basis})
+    return out
+
+
+def operating_radius_file(settings: Settings, client: dict[str, Any]) -> Path:
+    """The analyst's confirmed operating radius per location: <clients_dir>/<client_id>_operating_radius.csv."""
+    return settings.clients_dir / f"{client['client_id']}_operating_radius.csv"
+
+
+def operating_radius(settings: Settings, client: dict[str, Any]) -> dict[str, float]:
+    """Confirmed radius (miles) per location name, from the radius file (columns location_name, radius_miles).
+    Empty when the file does not exist yet: gold then uses the suggested radius (the 85% band edge)."""
+    import csv
+    path = operating_radius_file(settings, client)
+    if not path.exists():
+        return {}
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    if not rows or not {"location_name", "radius_miles"} <= set(rows[0]):
+        raise ValueError(f"{path.name}: needs the columns location_name and radius_miles")
+    names = [loc["location_name"] for loc in client["client_locations"]]
+    radius: dict[str, float] = {}
+    for row in rows:
+        name = row["location_name"].strip()
+        if name not in names:
+            raise ValueError(f"{path.name}: {name!r} is not a location in the client config ({names})")
+        if name in radius:
+            raise ValueError(f"{path.name}: {name!r} appears twice")
+        try:
+            miles = float(row["radius_miles"])
+        except ValueError:
+            raise ValueError(f"{path.name}: {name}: radius_miles must be a number") from None
+        if miles <= 0:
+            raise ValueError(f"{path.name}: {name}: radius_miles must be positive")
+        radius[name] = miles
+    missing = [n for n in names if n not in radius]
+    if missing:
+        raise ValueError(f"{path.name}: every location needs a radius; missing {missing}")
+    return radius

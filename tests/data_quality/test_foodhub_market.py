@@ -20,7 +20,8 @@ def test_target_market_follows_config(gold_run, db, foodhub) -> None:
     codes = {r[0] for r in db(f"SELECT code FROM {G}.dim_target_market_attribute WHERE segment_name = 'b2b'")}
     assert codes == {t["naics"] for t in market["target_market"]["b2b"]}
     far = db(f"SELECT max(distance_miles) FROM {G}.fact_market_area_zip WHERE area_type = 'Client location'")[0][0]
-    assert far <= market["radius_miles"]
+    radius = db(f"SELECT max(radius_miles) FROM {G}.vw_operating_radius_setting")[0][0]
+    assert 0 < far <= radius
     years = {r[0] for r in db(f"SELECT DISTINCT year FROM {G}.fact_target_market_count t "
                               f"JOIN {G}.dim_target_market_attribute a USING (attribute_key) "
                               f"WHERE a.segment_name = 'b2b' AND t.is_current")}
@@ -147,9 +148,35 @@ def test_expansion_path_matches_city_totals(gold_run, db, foodhub) -> None:
 
 def test_expansion_today_row_is_own_radius(gold_run, db, foodhub) -> None:
     """The comparison row for today's area matches the market around the client location."""
-    radius = foodhub["market"]["radius_miles"]
+    radius = db(f"SELECT radius_miles FROM {G}.vw_operating_radius_setting")[0][0]
     today = db(f"SELECT max(miles), sum(businesses) FILTER (WHERE miles = ?), "
                f"sum(households) FILTER (WHERE miles = ?) FROM {G}.vw_expansion_city WHERE is_today AND level_order = 1",
                [radius, radius])[0]
     market = dict(db(f"SELECT segment_name, sum(target_market) FROM {G}.vw_market_zip GROUP BY 1"))
     assert today == (radius, market["b2b"], market["b2c"])
+
+
+def test_operating_radius_setting(gold_run, db) -> None:
+    """Suggested radius = the smallest band edge covering 85% of customers; the radius file confirms it (or the
+    suggestion is used until it exists). Foodhub: 30 miles either way."""
+    suggested, confirmed, used, status = db(f"SELECT suggested_miles, confirmed_miles, radius_miles, radius_status "
+                                            f"FROM {G}.vw_operating_radius_setting")[0]
+    outer = db(f"SELECT max(max_miles) FROM {G}.vw_distance_bands")[0][0]
+    assert suggested == outer == 30
+    assert used == (confirmed if confirmed is not None else suggested)
+    assert status == ("Confirmed radius" if confirmed is not None else "Suggested radius, not yet confirmed")
+
+
+def test_data_coverage(gold_run, db) -> None:
+    months, flag, note = db(f"SELECT months_of_data, data_flag, data_note FROM {G}.vw_data_coverage")[0]
+    assert months > 12 and flag == "purple" and note == f"Based on {months} months of data"
+
+
+def test_arc_cd_is_one_source(gold_run, db) -> None:
+    """Revenue per customer, product potential and the Atlas view all read vw_arc_cd."""
+    rpc = dict(db(f"SELECT segment_name, revenue_per_customer FROM {G}.vw_revenue_per_customer"))
+    sums = dict(db(f"SELECT segment_name, sum(revenue_per_unit) FROM {G}.vw_arc_cd WHERE segment_key > 0 GROUP BY 1"))
+    assert rpc.keys() == sums.keys() and all(rpc[k] == pytest.approx(sums[k]) for k in rpc)
+    for seg, cat, arc, cd in db(f"SELECT DISTINCT segment_name, category, arc, cd_pct FROM {G}.vw_product_potential"):
+        assert (arc, cd) == db(f"SELECT arc, cd_pct FROM {G}.vw_arc_cd WHERE segment_name = ? AND category = ?",
+                               [seg, cat])[0]

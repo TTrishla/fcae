@@ -16,7 +16,8 @@ const max = (table, col, extra = {}) => ({
 cube(`penetration_zip`, {
   sql_table: `gold.vw_penetration_zip_level`,
   title: `Penetration by zip code`,
-  description: `One row per client location, zip code inside the radius, and segment.`,
+  description: `One row per zip code of the client's market area (inside any location's radius, each once) and ` +
+    `segment. client_location = the zip code's nearest location.`,
   measures: {
     customers: sum(`penetration_zip`, `customers`),
     target_market: sum(`penetration_zip`, `target_market`, { title: `Target market` }),
@@ -42,8 +43,8 @@ cube(`penetration_zip`, {
     },
   },
   dimensions: {
-    row_id: { sql: `client_location || '|' || zip_code || '|' || segment_name`, type: `string`, primary_key: true },
-    client_location: { sql: `client_location`, type: `string` },
+    row_id: { sql: `zip_code || '|' || segment_name`, type: `string`, primary_key: true },
+    client_location: { sql: `client_location`, type: `string`, description: `The zip code's nearest client location.` },
     segment_name: { sql: `segment_name`, type: `string` },
     zip_code: { sql: `zip_code`, type: `string` },
     zip_label: { sql: `zip_label`, type: `string` },
@@ -65,14 +66,14 @@ cube(`penetration_zip`, {
 cube(`benchmark_level`, {
   sql_table: `gold.vw_benchmark_level`,
   title: `Benchmark levels`,
-  description: `Penetration a zip code must reach for each level: percentiles over the zip codes in the benchmark.`,
+  description: `Penetration a zip code must reach for each level, per segment for the whole client: percentiles ` +
+    `over the zip codes in the benchmark.`,
   measures: {
     penetration_pct: max(`benchmark_level`, `penetration_pct`, { title: `Level penetration %` }),
     level_order_min: { type: `min`, sql: `level_order`, title: `Level order`, meta: { dax: `MIN ( benchmark_level[level_order] )` } },
   },
   dimensions: {
-    row_id: { sql: `client_location || '|' || segment_name || '|' || level`, type: `string`, primary_key: true },
-    client_location: { sql: `client_location`, type: `string` },
+    row_id: { sql: `segment_name || '|' || level`, type: `string`, primary_key: true },
     segment_name: { sql: `segment_name`, type: `string` },
     level: { sql: `level`, type: `string` },
     level_order: { sql: `level_order`, type: `number` },
@@ -116,14 +117,105 @@ cube(`potential_zip`, {
     level_order_min: { type: `min`, sql: `level_order`, title: `Level order`, meta: { dax: `MIN ( potential_zip[level_order] )` } },
   },
   dimensions: {
-    row_id: { sql: `client_location || '|' || zip_code || '|' || segment_name || '|' || level`, type: `string`, primary_key: true },
-    client_location: { sql: `client_location`, type: `string` },
+    row_id: { sql: `zip_code || '|' || segment_name || '|' || level`, type: `string`, primary_key: true },
+    client_location: { sql: `client_location`, type: `string`, description: `The zip code's nearest client location.` },
     segment_name: { sql: `segment_name`, type: `string` },
+    value_basis: { sql: `value_basis`, type: `string` },
     zip_code: { sql: `zip_code`, type: `string` },
     zip_label: { sql: `zip_label`, type: `string` },
     zip_group: { sql: `zip_group`, type: `string` },
     level: { sql: `level`, type: `string` },
     level_order: { sql: `level_order`, type: `number` },
+  },
+});
+
+// ---------- ARC and CD (the one source) and potential by product
+
+cube(`arc_cd`, {
+  sql_table: `gold.vw_arc_cd`,
+  title: `ARC and CD by segment and product`,
+  description: `One row per segment and product category for the whole client, last 12 months. The unit follows ` +
+    `the segment's value basis (customer, transaction or project): ARC = revenue / units with the product, CD = ` +
+    `units with it / all units in the segment. 'All segments' = every sale on the customer basis. Always filter ` +
+    `or group by segment_name.`,
+  measures: {
+    revenue: sum(`arc_cd`, `revenue`, { format: `currency`, title: `Revenue, last 12 months` }),
+    units: sum(`arc_cd`, `units`, { title: `Units with the product` }),
+    units_total: max(`arc_cd`, `units_total`, { title: `All units in the segment` }),
+    arc: max(`arc_cd`, `arc`, { format: `currency`, title: `ARC` }),
+    cd_pct: max(`arc_cd`, `cd_pct`, { title: `CD %` }),
+    revenue_per_unit: sum(`arc_cd`, `revenue_per_unit`, { format: `currency`, title: `ARC x CD` }),
+  },
+  dimensions: {
+    row_id: { sql: `segment_name || '|' || category`, type: `string`, primary_key: true },
+    segment_name: { sql: `segment_name`, type: `string` },
+    segment_description: { sql: `segment_description`, type: `string` },
+    value_basis: { sql: `value_basis`, type: `string` },
+    unit: { sql: `unit`, type: `string` },
+    category: { sql: `category`, type: `string` },
+  },
+});
+
+cube(`product_potential`, {
+  sql_table: `gold.vw_product_potential`,
+  title: `Potential by product`,
+  description: `One row per segment, product category and benchmark level for the whole client: what reaching ` +
+    `the level adds a year (level % x target market x ARC x CD - revenue already earned). Always filter or ` +
+    `group by level.`,
+  measures: {
+    potential: sum(`product_potential`, `potential`, { format: `currency`, title: `Potential a year` }),
+    revenue_12m: sum(`product_potential`, `revenue_12m`, { format: `currency`, title: `Revenue, last 12 months` }),
+    customers_at_level: sum(`product_potential`, `customers_at_level`, { title: `Customers at the level` }),
+    arc: max(`product_potential`, `arc`, { format: `currency`, title: `ARC` }),
+    cd_pct: max(`product_potential`, `cd_pct`, { title: `CD %` }),
+    revenue_per_unit: max(`product_potential`, `revenue_per_unit`, { format: `currency`, title: `ARC x CD` }),
+    level_order_min: { type: `min`, sql: `level_order`, title: `Level order`, meta: { dax: `MIN ( product_potential[level_order] )` } },
+  },
+  dimensions: {
+    row_id: { sql: `segment_name || '|' || category || '|' || level`, type: `string`, primary_key: true },
+    segment_name: { sql: `segment_name`, type: `string` },
+    value_basis: { sql: `value_basis`, type: `string` },
+    unit: { sql: `unit`, type: `string` },
+    category: { sql: `category`, type: `string` },
+    level: { sql: `level`, type: `string` },
+    level_order: { sql: `level_order`, type: `number` },
+  },
+});
+
+// ---------- Data coverage and operating radius (shown on every report)
+
+cube(`data_coverage`, {
+  sql_table: `gold.vw_data_coverage`,
+  title: `Data coverage`,
+  description: `How much history the data covers: "Based on N months of data" and a flag (red under 12 months, ` +
+    `green at 12, purple over 12). The analysis always uses the last 12 months.`,
+  measures: {
+    months_of_data: max(`data_coverage`, `months_of_data`, { title: `Months of data` }),
+  },
+  dimensions: {
+    client_name: { sql: `client_name`, type: `string`, primary_key: true },
+    data_flag: { sql: `data_flag`, type: `string` },
+    data_flag_label: { sql: `data_flag_label`, type: `string` },
+    data_note: { sql: `data_note`, type: `string` },
+    first_date: { sql: `first_date`, type: `time` },
+    last_date: { sql: `last_date`, type: `time` },
+  },
+});
+
+cube(`operating_radius_setting`, {
+  sql_table: `gold.vw_operating_radius_setting`,
+  title: `Operating radius per location`,
+  description: `Suggested radius (covers 85% of the location's customers), the analyst's confirmed radius (the ` +
+    `radius file) and the radius used for the market area.`,
+  measures: {
+    radius_miles: max(`operating_radius_setting`, `radius_miles`, { title: `Radius used (miles)` }),
+    suggested_miles: max(`operating_radius_setting`, `suggested_miles`, { title: `Suggested radius (miles)` }),
+    confirmed_miles: max(`operating_radius_setting`, `confirmed_miles`, { title: `Confirmed radius (miles)` }),
+  },
+  dimensions: {
+    client_location_key: { sql: `client_location_key`, type: `number`, primary_key: true },
+    location_name: { sql: `location_name`, type: `string` },
+    radius_status: { sql: `radius_status`, type: `string` },
   },
 });
 
@@ -279,6 +371,33 @@ cube(`expansion_city`, {
     level_order: { sql: `level_order`, type: `number` },
     is_comparison: { sql: `is_comparison`, type: `boolean` },
     is_recommended: { sql: `is_recommended`, type: `boolean` },
+  },
+});
+
+cube(`expansion_city_segment`, {
+  sql_table: `gold.vw_expansion_city_segment`,
+  title: `Expansion cities by segment`,
+  description: `One row per candidate city, coverage, segment and benchmark level (the client's benchmark and ` +
+    `revenue per customer = sum of ARC x CD). Filter to one coverage and level.`,
+  measures: {
+    year1_revenue: sum(`expansion_city_segment`, `year1_revenue`, { format: `currency`, title: `Year 1` }),
+    target_market: sum(`expansion_city_segment`, `target_market`, { title: `Target market` }),
+    customers_needed: sum(`expansion_city_segment`, `customers_needed`, { title: `Customers needed` }),
+    revenue_per_customer: max(`expansion_city_segment`, `revenue_per_customer`,
+      { format: `currency`, title: `Revenue per customer (sum of ARC x CD)` }),
+    level_penetration_pct: max(`expansion_city_segment`, `level_penetration_pct`, { title: `Level penetration %` }),
+  },
+  dimensions: {
+    row_id: { sql: `city || '|' || coverage || '|' || segment_name || '|' || level`, type: `string`, primary_key: true },
+    city: { sql: `city`, type: `string` },
+    chosen: { sql: `chosen`, type: `boolean` },
+    is_today: { sql: `is_today`, type: `boolean` },
+    miles: { sql: `miles`, type: `number` },
+    coverage: { sql: `coverage`, type: `string` },
+    segment_name: { sql: `segment_name`, type: `string` },
+    value_basis: { sql: `value_basis`, type: `string` },
+    level: { sql: `level`, type: `string` },
+    level_order: { sql: `level_order`, type: `number` },
   },
 });
 

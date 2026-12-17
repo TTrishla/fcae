@@ -1,42 +1,73 @@
 -- Customer Atlas views, built on the gold star schema. Products at category level only.
+-- Per-customer views show the customer's latest segment (dim_customer); revenue split by segment uses the
+-- segment of each sale (fact_transaction.segment_key).
 -- "As of" date = the latest transaction date in the data. Buyers = customers with a positive line.
 -- Placeholders: {gold}, {frequent_months}
 
--- ARC and CD per product category, last 12 months.
--- ARC = category revenue / customers who bought it; CD = those customers / all customers x 100.
--- With under a year of data, ASP (revenue / units) is shown and metric_basis says so.
-CREATE OR REPLACE VIEW {gold}.vw_current_region_arc_cd AS
-WITH bounds AS (
-    SELECT max(d.date) AS as_of, min(d.date) AS first_date
-    FROM {gold}.fact_transaction f JOIN {gold}.dim_date d USING (date_key)
-),
-window_lines AS (
-    SELECT f.*, p.category
+-- ARC and CD: the one source (docs/build/step-03-segments-arc-penetration.md). One row per segment (of the sale)
+-- and product category, for the whole client (all locations together), last 12 months (dim_date.is_last_12_months).
+-- The unit follows the segment's value_basis: customer = the customer, transaction = the invoice, project = the
+-- project (a line without a project ID counts its invoice). Units count positive lines only.
+--   arc = product revenue / units with the product; cd_pct = units with the product / all units in the segment x 100
+--   (customer, transaction or project distribution); revenue_per_unit = arc x cd_pct / 100 = revenue / all units.
+-- segment_key 0 'All segments' = every sale on the customer basis: the client-wide product view of the Atlas.
+-- How much history the data covers is reported by vw_data_coverage, never changed here.
+CREATE OR REPLACE VIEW {gold}.vw_arc_cd AS
+WITH lines AS (
+    SELECT f.client_name, s.segment_key, s.segment_name, s.segment_description, s.value_basis, p.category,
+           f.amount,
+           CASE s.value_basis WHEN 'customer' THEN CAST(f.customer_key AS VARCHAR)
+                              WHEN 'transaction' THEN f.invoice_id
+                              ELSE coalesce(f.project_id, f.invoice_id) END AS unit_id
+    FROM {gold}.fact_transaction f
+    JOIN {gold}.dim_date d USING (date_key)
+    JOIN {gold}.dim_customer_segment s ON s.segment_key = f.segment_key
+    JOIN {gold}.dim_product_services p USING (product_key)
+    WHERE d.is_last_12_months
+    UNION ALL
+    SELECT f.client_name, 0, 'All segments', 'All segments', 'customer', p.category, f.amount,
+           CAST(f.customer_key AS VARCHAR)
     FROM {gold}.fact_transaction f
     JOIN {gold}.dim_date d USING (date_key)
     JOIN {gold}.dim_product_services p USING (product_key)
-    CROSS JOIN bounds b
-    WHERE d.date > b.as_of - INTERVAL 365 DAY AND d.date <= b.as_of
+    WHERE d.is_last_12_months
 ),
 totals AS (
-    SELECT count(DISTINCT customer_key) FILTER (WHERE amount > 0) AS total_customers FROM window_lines
+    SELECT segment_key, count(DISTINCT unit_id) FILTER (WHERE amount > 0) AS units_total
+    FROM lines GROUP BY segment_key
+),
+products AS (
+    SELECT client_name, segment_key, segment_name, segment_description, value_basis, category,
+           sum(amount) AS revenue, count(DISTINCT unit_id) FILTER (WHERE amount > 0) AS units
+    FROM lines
+    GROUP BY client_name, segment_key, segment_name, segment_description, value_basis, category
+),
+window_dates AS (
+    SELECT min(date) AS window_start, max(date) AS window_end FROM {gold}.dim_date WHERE is_last_12_months
 )
-SELECT
-    max(w.client_name)                                                    AS client_name,
-    w.category,
-    sum(w.amount)                                                         AS category_revenue,
-    count(DISTINCT w.customer_key) FILTER (WHERE w.amount > 0)            AS category_customers,
-    t.total_customers,
-    CASE WHEN b.as_of - b.first_date >= 364 THEN 'ARC' ELSE 'ASP' END     AS metric_basis,
-    round(CASE WHEN b.as_of - b.first_date >= 364
-               THEN sum(w.amount) / count(DISTINCT w.customer_key) FILTER (WHERE w.amount > 0)
-               ELSE sum(w.amount) / sum(w.quantity) END, 2)               AS arc,
-    round(100.0 * count(DISTINCT w.customer_key) FILTER (WHERE w.amount > 0) / t.total_customers, 2) AS cd,
-    round(sum(w.amount) / t.total_customers, 2)                           AS arc_x_cd,
-    b.as_of - INTERVAL 364 DAY                                            AS window_start,
-    b.as_of                                                               AS window_end
-FROM window_lines w CROSS JOIN totals t CROSS JOIN bounds b
-GROUP BY w.category, t.total_customers, b.as_of, b.first_date
+SELECT p.client_name, p.segment_key, p.segment_name, p.segment_description, p.value_basis,
+       CASE p.value_basis WHEN 'customer' THEN 'customer' WHEN 'transaction' THEN 'transaction'
+                          ELSE 'project' END AS unit,
+       p.category, p.revenue, p.units, t.units_total,
+       p.revenue / nullif(p.units, 0)               AS arc,
+       100.0 * p.units / nullif(t.units_total, 0)   AS cd_pct,
+       p.revenue / nullif(t.units_total, 0)         AS revenue_per_unit,
+       w.window_start, w.window_end
+FROM products p JOIN totals t USING (segment_key) CROSS JOIN window_dates w;
+
+-- ARC and CD per product category for the whole client and every segment (customer basis), last 12 months:
+-- the Customer Atlas product view, read from vw_arc_cd (segment_key 0).
+CREATE OR REPLACE VIEW {gold}.vw_current_region_arc_cd AS
+SELECT client_name, category,
+       revenue                       AS category_revenue,
+       units                         AS category_customers,
+       units_total                   AS total_customers,
+       round(arc, 2)                 AS arc,
+       round(cd_pct, 2)              AS cd,
+       round(revenue_per_unit, 2)    AS arc_x_cd,
+       window_start, window_end
+FROM {gold}.vw_arc_cd
+WHERE segment_key = 0
 ORDER BY arc_x_cd DESC;
 
 -- Purchase type and customer status per customer, last 3 years.
@@ -144,7 +175,7 @@ GROUP BY c.client_name, c.customer_id, c.customer_name, s.segment_name, cl.locat
 ORDER BY c.customer_id, l.analysis_year;
 
 -- Revenue and customers by calendar month, averaged across the years of data,
--- with a seasonal index (month average / average month). Split by category and segment;
+-- with a seasonal index (month average / average month). Split by category and segment (of each sale);
 -- 'All' rows give the totals. Months with no sales count as zero.
 CREATE OR REPLACE VIEW {gold}.vw_seasonality AS
 WITH years_per_month AS (
@@ -159,8 +190,7 @@ monthly AS (
     FROM {gold}.fact_transaction f
     JOIN {gold}.dim_date d USING (date_key)
     JOIN {gold}.dim_product_services p USING (product_key)
-    JOIN {gold}.dim_customer c USING (customer_key)
-    JOIN {gold}.dim_customer_segment s USING (segment_key)
+    JOIN {gold}.dim_customer_segment s ON s.segment_key = f.segment_key
     GROUP BY GROUPING SETS ((d.month, p.category, s.segment_name), (d.month, p.category),
                             (d.month, s.segment_name), (d.month))
 ),
@@ -184,7 +214,8 @@ SELECT
 FROM averaged
 ORDER BY category, segment_name, month;
 
--- Cross-selling (BRD vw_cross_selling): one row per product pair and segment ('All' = both), last 3 years.
+-- Cross-selling (BRD vw_cross_selling): one row per product pair and segment ('All' = every segment), last 3 years.
+-- Segment = the segment of each sale, so a customer buying in two segments counts in both.
 -- Customers buying A, how many also buy B, the attach rate, and customers who buy A but not B.
 -- No target or revenue figure is attached. Product = category (gold works on category only).
 CREATE OR REPLACE VIEW {gold}.vw_cross_selling AS
@@ -196,8 +227,7 @@ bought AS (
     FROM {gold}.fact_transaction f
     JOIN {gold}.dim_date d USING (date_key)
     JOIN {gold}.dim_product_services p USING (product_key)
-    JOIN {gold}.dim_customer c USING (customer_key)
-    JOIN {gold}.dim_customer_segment s USING (segment_key)
+    JOIN {gold}.dim_customer_segment s ON s.segment_key = f.segment_key
     CROSS JOIN bounds b
     WHERE f.amount > 0 AND d.date > b.as_of - INTERVAL 3 YEAR
 ),

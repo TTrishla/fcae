@@ -7,7 +7,7 @@ SILVER = "silver_fcae_foodhub.transactions"
 EXPECTED_COLUMNS = [
     "client_name", "client_location", "client_address", "client_latitude", "client_longitude",
     "customer_id", "customer_name", "customer_segment", "customer_type", "address_1", "address_2", "zipcode", "city", "state",
-    "analytic_address", "latitude", "longitude", "geocode_level", "invoice_number", "line_id", "invoice_date",
+    "analytic_address", "latitude", "longitude", "geocode_level", "invoice_number", "project_id", "line_id", "invoice_date",
     "product_service_category", "product_service_sub_category", "revenue", "quantity",
 ]
 
@@ -87,7 +87,16 @@ def test_refunds_are_negative(silver_run, db) -> None:
 
 
 def test_every_check_logged(silver_run, db) -> None:
-    from pipelines.silver.build import CHECKS
+    from pipelines.silver.build import CHECKS, PROFILE_CHECKS
     run_id = silver_run_id(silver_run)
     logged = {r[0] for r in db("SELECT check_name FROM ops.dq_results WHERE run_id = ?", [run_id])}
-    assert logged == {c.name for c in CHECKS}
+    assert logged == {c.name for c in CHECKS} | set(PROFILE_CHECKS)
+
+
+def test_profile_checks_pass_for_foodhub(silver_run, db) -> None:
+    """Three years of data, every segment configured, customer basis fits: no soft warning."""
+    from pipelines.silver.build import PROFILE_CHECKS
+    run_id = silver_run_id(silver_run)
+    rows = dict(db("SELECT check_name, status FROM ops.dq_results WHERE run_id = ? AND check_name IN "
+                   f"({', '.join('?' * len(PROFILE_CHECKS))})", [run_id, *PROFILE_CHECKS]))
+    assert rows == {name: "pass" for name in PROFILE_CHECKS}

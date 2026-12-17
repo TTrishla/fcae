@@ -3,7 +3,7 @@
 -- dim_target_market_attribute / fact_target_market_count follow the BRD data model.
 -- Placeholders: {gold}, {client_name}, files {zcta_file} {zbp_file} {acs_file} {ec_file} {susb_file} {acs_profile_file},
 -- VALUES lists {attributes_values} {acs_values} {cities_values} {competitor_types} {size_class_values}
--- {survey_values} {spending_values} {partner_types_values}, and {radius_miles} {city_max_miles} {zbp_year} {zbp_naics}
+-- {survey_values} {spending_values} {partner_types_values}, and {city_max_miles} {zbp_year} {zbp_naics}
 -- {metro_geo_id} {state_code} {closest_naics}
 
 CREATE OR REPLACE TEMP VIEW market_zip_centres AS
@@ -12,20 +12,36 @@ SELECT trim(GEOID) AS zip_code,
        TRY_CAST(trim(INTPTLONG) AS DOUBLE) AS longitude
 FROM read_csv('{zcta_file}', delim = '\t', header = true, all_varchar = true);
 
+-- Operating radius per client location: the suggested radius (the smallest distance band edge that covers 85% of the
+-- location's customers, vw_distance_bands), the analyst's confirmed radius (the radius file, dim_client_location),
+-- and the radius used for the market area: confirmed when set, otherwise suggested.
+CREATE OR REPLACE VIEW {gold}.vw_operating_radius_setting AS
+SELECT cl.client_name, cl.client_location_key, cl.location_name,
+       b.suggested_miles,
+       cl.radius_miles                                                   AS confirmed_miles,
+       coalesce(cl.radius_miles, b.suggested_miles)                     AS radius_miles,
+       CASE WHEN cl.radius_miles IS NOT NULL THEN 'Confirmed radius'
+            ELSE 'Suggested radius, not yet confirmed' END              AS radius_status
+FROM {gold}.dim_client_location cl
+LEFT JOIN (SELECT client_location_key, max(max_miles) AS suggested_miles
+           FROM {gold}.vw_distance_bands GROUP BY client_location_key) b USING (client_location_key);
+
 -- Who counts as a potential customer, per segment (client config market.target_market).
 CREATE OR REPLACE TABLE {gold}.dim_target_market_attribute AS
 SELECT '{client_name}' AS client_name, CAST(attribute_key AS INTEGER) AS attribute_key, segment_name,
        attribute_type, source, code, official_name
 FROM (VALUES {attributes_values}) AS a(attribute_key, segment_name, attribute_type, source, code, official_name);
 
--- Areas the market is measured in: each client location's radius, and each candidate expansion city
--- (out to the widest coverage). One row per area and zip code whose centre is inside.
+-- Areas the market is measured in: each client location's own operating radius (vw_operating_radius_setting), and
+-- each candidate expansion city (out to the widest coverage). One row per area and zip code whose centre is inside.
+-- The client's market area = the distinct zip codes of its locations' rows (penetration counts each zip code once).
 CREATE OR REPLACE TABLE {gold}.fact_market_area_zip AS
 WITH centres AS (
     SELECT 'Client location' AS area_type, cl.location_name AS area_name, cl.client_location_key,
-           l.latitude AS lat0, l.longitude AS lon0, CAST({radius_miles} AS DOUBLE) AS max_miles,
+           l.latitude AS lat0, l.longitude AS lon0, r.radius_miles AS max_miles,
            CAST(NULL AS BOOLEAN) AS chosen, CAST(NULL AS INTEGER) AS area_order
     FROM {gold}.dim_client_location cl JOIN {gold}.dim_location l USING (location_key)
+    JOIN {gold}.vw_operating_radius_setting r USING (client_location_key)
     UNION ALL
     SELECT 'Expansion city', c.city, CAST(NULL AS INTEGER), z.latitude, z.longitude,
            CAST({city_max_miles} AS DOUBLE), c.chosen, CAST(c.area_order AS INTEGER)

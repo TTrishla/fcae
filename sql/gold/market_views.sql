@@ -1,7 +1,10 @@
 -- Industry Analysis and Expansion Blueprint views, on the gold market tables (market_tables.sql) and the
 -- star schema. Gold computes every number; the semantic model only sums and filters these rows.
--- Customers = buyers (a positive line, any year) by their zip code. Revenue = net, last 12 months.
--- Penetration = customers / target market in a zip code, as a percent.
+-- Client level (docs/build/step-03-segments-arc-penetration.md): the market area = the zip codes inside any client
+-- location's operating radius, each zip code once (its nearest location and distance band kept as attributes);
+-- one benchmark per segment for the whole client. Customers = buyers (a positive line, any year) placed by their own
+-- zip code, in the segment of each sale (a customer who buys in two segments counts in both). Revenue = net, last
+-- 12 months. Penetration = customers / target market in a zip code, as a percent. ARC and CD: vw_arc_cd.
 -- Benchmark (approved 2026-12-12): percentiles of penetration over the zip codes with customers, after
 -- excluding unusually high ones (above Q3 + {iqr} x IQR). Zip codes with no customers stay in for potential.
 -- Placeholders: {gold}, {zbp_year}, {prev_year}, {first_year}, {iqr}, {levels_values}, {percentiles},
@@ -13,62 +16,78 @@ CREATE OR REPLACE VIEW {gold}.vw_benchmark_level_setting AS
 SELECT CAST(level_order AS INTEGER) AS level_order, level, CAST(percentile AS DOUBLE) AS percentile
 FROM (VALUES {levels_values}) AS l(level_order, level, percentile);
 
--- Revenue per customer by segment, last 12 months (= the sum of ARC x CD over product categories).
-CREATE OR REPLACE VIEW {gold}.vw_revenue_per_customer AS
-SELECT f.client_name, f.client_location_key, s.segment_name,
-       sum(f.amount) AS revenue_12m,
-       count(DISTINCT f.customer_key) FILTER (WHERE f.amount > 0) AS buyers_12m,
-       sum(f.amount) / nullif(count(DISTINCT f.customer_key) FILTER (WHERE f.amount > 0), 0) AS revenue_per_customer
-FROM {gold}.fact_transaction f
-JOIN {gold}.dim_date d USING (date_key)
-JOIN {gold}.dim_customer c USING (customer_key)
-JOIN {gold}.dim_customer_segment s USING (segment_key)
-WHERE d.is_last_12_months
-GROUP BY ALL;
+-- Views of the earlier per-location model, replaced by the client-level views below.
+DROP VIEW IF EXISTS {gold}.vw_product_value;
+DROP VIEW IF EXISTS {gold}.vw_segment_window;
+DROP VIEW IF EXISTS {gold}.vw_benchmark_level_scope;
+DROP VIEW IF EXISTS {gold}.vw_penetration_zip_scope;
+DROP VIEW IF EXISTS {gold}.vw_market_zip_scope;
+DROP VIEW IF EXISTS {gold}.vw_market_scope;
 
--- One row per client location, zip code inside its radius, and segment: target market, customers, revenue.
+-- Revenue and buyers per segment (of each sale), last 12 months, and the value of one new customer in the segment:
+-- revenue_per_customer = the sum over products of ARC x CD (vw_arc_cd.revenue_per_unit), on the segment's value basis
+-- (one new customer = one customer, one transaction or one project). Potential = level % x target market x this.
+CREATE OR REPLACE VIEW {gold}.vw_revenue_per_customer AS
+WITH last_12m AS (
+    SELECT f.client_name, s.segment_name, sum(f.amount) AS revenue_12m,
+           count(DISTINCT f.customer_key) FILTER (WHERE f.amount > 0) AS buyers_12m
+    FROM {gold}.fact_transaction f
+    JOIN {gold}.dim_date d USING (date_key)
+    JOIN {gold}.dim_customer_segment s ON s.segment_key = f.segment_key
+    WHERE d.is_last_12_months
+    GROUP BY ALL
+),
+value AS (
+    SELECT segment_name, any_value(value_basis) AS value_basis, sum(revenue_per_unit) AS revenue_per_customer
+    FROM {gold}.vw_arc_cd WHERE segment_key > 0 GROUP BY segment_name
+)
+SELECT r.client_name, r.segment_name, v.value_basis, r.revenue_12m, r.buyers_12m, v.revenue_per_customer
+FROM last_12m r LEFT JOIN value v USING (segment_name);
+
+-- One row per zip code of the client's market area and segment: target market, customers, revenue (last 12
+-- months). Each zip code once, with its nearest client location, the distance to it and that location's distance
+-- band. Segments without a target market get target_market 0.
 CREATE OR REPLACE VIEW {gold}.vw_market_zip AS
 WITH area AS (
-    SELECT a.*, cl.location_name AS client_location
-    FROM {gold}.fact_market_area_zip a JOIN {gold}.dim_client_location cl USING (client_location_key)
-    WHERE a.area_type = 'Client location'
+    SELECT client_name, zip_code, arg_min(client_location_key, distance_miles) AS client_location_key,
+           any_value(city) AS city, any_value(state) AS state, any_value(latitude) AS latitude,
+           any_value(longitude) AS longitude, min(distance_miles) AS distance_miles,
+           count(*) AS locations_in_reach
+    FROM {gold}.fact_market_area_zip WHERE area_type = 'Client location'
+    GROUP BY client_name, zip_code
 ),
-segments AS (SELECT DISTINCT segment_name FROM {gold}.dim_target_market_attribute),
+segments AS (SELECT segment_name FROM {gold}.dim_customer_segment),
 market AS (
     SELECT t.zip_code, a.segment_name, sum(t.count) AS target_market
     FROM {gold}.fact_target_market_count t JOIN {gold}.dim_target_market_attribute a USING (attribute_key)
     WHERE t.is_current GROUP BY ALL
 ),
-buyers AS (
-    SELECT f.client_location_key, l.zip_code, s.segment_name, count(DISTINCT f.customer_key) AS customers
-    FROM {gold}.fact_transaction f
-    JOIN {gold}.dim_customer c USING (customer_key)
-    JOIN {gold}.dim_location l ON l.location_key = c.location_key
-    JOIN {gold}.dim_customer_segment s USING (segment_key)
-    WHERE f.amount > 0 GROUP BY ALL
-),
-revenue AS (
-    SELECT f.client_location_key, l.zip_code, s.segment_name, sum(f.amount) AS revenue_12m
+sales AS (
+    SELECT l.zip_code, s.segment_name, f.customer_key, f.amount, d.is_last_12_months
     FROM {gold}.fact_transaction f
     JOIN {gold}.dim_date d USING (date_key)
     JOIN {gold}.dim_customer c USING (customer_key)
     JOIN {gold}.dim_location l ON l.location_key = c.location_key
-    JOIN {gold}.dim_customer_segment s USING (segment_key)
-    WHERE d.is_last_12_months GROUP BY ALL
+    JOIN {gold}.dim_customer_segment s ON s.segment_key = f.segment_key
+),
+buyers AS (
+    SELECT zip_code, segment_name, count(DISTINCT customer_key) AS customers FROM sales WHERE amount > 0 GROUP BY ALL
+),
+revenue AS (
+    SELECT zip_code, segment_name, sum(amount) AS revenue_12m FROM sales WHERE is_last_12_months GROUP BY ALL
 )
-SELECT a.client_name, a.client_location_key, a.client_location, a.zip_code, a.city, a.state,
+SELECT a.client_name, a.client_location_key, cl.location_name AS client_location, a.zip_code, a.city, a.state,
        a.zip_code || ' ' || coalesce(a.city, '') AS zip_label, a.latitude, a.longitude, a.distance_miles,
-       b.band_order, b.band_label, s.segment_name,
+       a.locations_in_reach, b.band_order, b.band_label, s.segment_name,
        coalesce(m.target_market, 0) AS target_market,
        coalesce(u.customers, 0) AS customers,
        coalesce(r.revenue_12m, 0) AS revenue_12m
 FROM area a
+JOIN {gold}.dim_client_location cl USING (client_location_key)
 CROSS JOIN segments s
 LEFT JOIN market m ON m.zip_code = a.zip_code AND m.segment_name = s.segment_name
 LEFT JOIN buyers u ON u.zip_code = a.zip_code AND u.segment_name = s.segment_name
-     AND u.client_location_key = a.client_location_key
 LEFT JOIN revenue r ON r.zip_code = a.zip_code AND r.segment_name = s.segment_name
-     AND r.client_location_key = a.client_location_key
 LEFT JOIN {gold}.vw_distance_bands b ON b.client_location_key = a.client_location_key
      AND a.distance_miles >= b.min_miles AND (b.max_miles IS NULL OR a.distance_miles < b.max_miles);
 
@@ -79,8 +98,7 @@ WITH p AS (
     FROM {gold}.vw_market_zip
 ),
 spread AS (
-    SELECT client_location_key, segment_name,
-           quantile_cont(penetration_pct, 0.25) AS q1, quantile_cont(penetration_pct, 0.75) AS q3
+    SELECT segment_name, quantile_cont(penetration_pct, 0.25) AS q1, quantile_cont(penetration_pct, 0.75) AS q3
     FROM p WHERE customers > 0 AND target_market > 0 GROUP BY ALL
 )
 SELECT p.*,
@@ -90,17 +108,17 @@ SELECT p.*,
             ELSE 'In the benchmark' END AS zip_group,
        CASE WHEN p.target_market = 0 THEN 4 WHEN p.customers = 0 THEN 3
             WHEN p.penetration_pct > s.q3 + {iqr} * (s.q3 - s.q1) THEN 2 ELSE 1 END AS zip_group_order
-FROM p LEFT JOIN spread s USING (client_location_key, segment_name);
+FROM p LEFT JOIN spread s USING (segment_name);
 
--- The benchmark: penetration at each level's percentile, over the zip codes in the benchmark.
+-- The benchmark per segment, for the whole client: penetration at each level's percentile, over the zip codes in
+-- the benchmark.
 CREATE OR REPLACE VIEW {gold}.vw_benchmark_level AS
 WITH q AS (
-    SELECT client_name, client_location_key, client_location, segment_name,
-           quantile_cont(penetration_pct, [{percentiles}]) AS cuts
+    SELECT client_name, segment_name, quantile_cont(penetration_pct, [{percentiles}]) AS cuts
     FROM {gold}.vw_penetration_zip WHERE zip_group = 'In the benchmark' GROUP BY ALL
 )
-SELECT q.client_name, q.client_location_key, q.client_location, q.segment_name, l.level_order, l.level,
-       l.percentile, round(100 * l.percentile) AS percentile_rank, q.cuts[l.level_order] AS penetration_pct
+SELECT q.client_name, q.segment_name, l.level_order, l.level, l.percentile,
+       round(100 * l.percentile) AS percentile_rank, q.cuts[l.level_order] AS penetration_pct
 FROM q CROSS JOIN {gold}.vw_benchmark_level_setting l;
 
 -- Level each zip code reaches (the highest level at or below its penetration).
@@ -108,13 +126,13 @@ CREATE OR REPLACE VIEW {gold}.vw_penetration_zip_level AS
 SELECT p.*,
        CASE WHEN p.zip_group <> 'In the benchmark' THEN p.zip_group
             ELSE coalesce((SELECT b.level FROM {gold}.vw_benchmark_level b
-                           WHERE b.client_location_key = p.client_location_key AND b.segment_name = p.segment_name
-                             AND p.penetration_pct >= b.penetration_pct ORDER BY b.level_order LIMIT 1),
+                           WHERE b.segment_name = p.segment_name AND p.penetration_pct >= b.penetration_pct
+                           ORDER BY b.level_order LIMIT 1),
                           'Below ' || (SELECT max_by(level, level_order) FROM {gold}.vw_benchmark_level_setting)) END
            AS level_reached
 FROM {gold}.vw_penetration_zip p;
 
--- Penetration by distance band (all zip codes in the band, customers and market summed) next to the
+-- Penetration by distance band (of each zip code's nearest location; customers and market summed) next to the
 -- average benchmark.
 CREATE OR REPLACE VIEW {gold}.vw_penetration_band AS
 SELECT p.client_name, p.client_location_key, p.client_location, p.segment_name, p.band_order, p.band_label,
@@ -122,22 +140,61 @@ SELECT p.client_name, p.client_location_key, p.client_location, p.segment_name, 
        100.0 * sum(p.customers) / nullif(sum(p.target_market), 0) AS penetration_pct,
        any_value(b.penetration_pct) AS average_benchmark_pct
 FROM {gold}.vw_penetration_zip p
-LEFT JOIN {gold}.vw_benchmark_level b ON b.client_location_key = p.client_location_key
-     AND b.segment_name = p.segment_name AND b.level = '{average_level}'
+LEFT JOIN {gold}.vw_benchmark_level b ON b.segment_name = p.segment_name AND b.level = '{average_level}'
 WHERE p.band_order IS NOT NULL
 GROUP BY ALL;
 
 -- Potential revenue a year per zip code, segment and level: what reaching the level would add.
--- level penetration x target market x revenue per customer - revenue already earned there (never below 0).
+-- level penetration x target market x revenue per customer (sum of ARC x CD) - revenue already earned there
+-- (last 12 months), never below 0.
 CREATE OR REPLACE VIEW {gold}.vw_potential_zip AS
 SELECT p.client_name, p.client_location_key, p.client_location, p.zip_code, p.zip_label, p.city, p.state,
        p.distance_miles, p.band_label, p.segment_name, p.target_market, p.customers, p.penetration_pct,
        p.zip_group, p.revenue_12m, b.level_order, b.level, b.penetration_pct AS level_penetration_pct,
-       r.revenue_per_customer,
+       r.value_basis, r.revenue_per_customer,
        greatest(0, b.penetration_pct / 100 * p.target_market * r.revenue_per_customer - p.revenue_12m) AS potential
 FROM {gold}.vw_penetration_zip p
-JOIN {gold}.vw_benchmark_level b USING (client_location_key, segment_name)
-JOIN {gold}.vw_revenue_per_customer r USING (client_location_key, segment_name);
+JOIN {gold}.vw_benchmark_level b USING (segment_name)
+JOIN {gold}.vw_revenue_per_customer r USING (segment_name);
+
+-- Potential per product, zip code, segment and level, a year: level penetration % x target market x ARC x CD
+-- (vw_arc_cd) - the product's revenue already earned in that zip code and segment (last 12 months), never below 0.
+-- Level % x target market counts customers; the value basis decides what one new customer is worth.
+-- Summed over products this can exceed vw_potential_zip: a product already above its level adds 0 instead of
+-- offsetting the others.
+CREATE OR REPLACE VIEW {gold}.vw_product_potential_zip AS
+WITH earned AS (
+    SELECT l.zip_code, s.segment_name, p.category, sum(f.amount) AS revenue_12m
+    FROM {gold}.fact_transaction f
+    JOIN {gold}.dim_date d USING (date_key)
+    JOIN {gold}.dim_customer c USING (customer_key)
+    JOIN {gold}.dim_location l ON l.location_key = c.location_key
+    JOIN {gold}.dim_customer_segment s ON s.segment_key = f.segment_key
+    JOIN {gold}.dim_product_services p USING (product_key)
+    WHERE d.is_last_12_months
+    GROUP BY ALL
+)
+SELECT z.client_name, z.client_location_key, z.client_location, z.zip_code, z.zip_label, z.city, z.state,
+       z.distance_miles, z.band_label, z.segment_name, v.value_basis, v.unit, v.category, z.target_market,
+       z.customers, z.penetration_pct, z.zip_group, b.level_order, b.level, b.penetration_pct AS level_penetration_pct,
+       v.arc, v.cd_pct, v.revenue_per_unit,
+       b.penetration_pct / 100 * z.target_market AS customers_at_level,
+       coalesce(e.revenue_12m, 0) AS revenue_12m,
+       greatest(0, b.penetration_pct / 100 * z.target_market * v.revenue_per_unit - coalesce(e.revenue_12m, 0))
+           AS potential
+FROM {gold}.vw_penetration_zip z
+JOIN {gold}.vw_benchmark_level b USING (segment_name)
+JOIN {gold}.vw_arc_cd v ON v.segment_name = z.segment_name AND v.segment_key > 0
+LEFT JOIN earned e ON e.zip_code = z.zip_code AND e.segment_name = z.segment_name AND e.category = v.category;
+
+-- Potential per product, segment and level for the whole client: ARC, CD, what the product earns in the market
+-- area today (last 12 months) and what each level would add a year.
+CREATE OR REPLACE VIEW {gold}.vw_product_potential AS
+SELECT client_name, segment_name, value_basis, unit, category, level_order, level,
+       any_value(arc) AS arc, any_value(cd_pct) AS cd_pct, any_value(revenue_per_unit) AS revenue_per_unit,
+       sum(customers_at_level) AS customers_at_level, sum(revenue_12m) AS revenue_12m, sum(potential) AS potential
+FROM {gold}.vw_product_potential_zip
+GROUP BY client_name, segment_name, value_basis, unit, category, level_order, level;
 
 -- Competitors within the radius, by year (Grocery and Related Product Merchant Wholesalers).
 CREATE OR REPLACE VIEW {gold}.vw_competitor_trend AS
@@ -165,7 +222,7 @@ CREATE OR REPLACE VIEW {gold}.vw_competitor_zip AS
 SELECT a.client_name, cl.location_name AS client_location, a.zip_code, a.city, a.state, a.latitude, a.longitude,
        a.distance_miles, c.businesses AS competitors,
        (SELECT sum(m.customers) FROM {gold}.vw_market_zip m
-        WHERE m.zip_code = a.zip_code AND m.client_location_key = a.client_location_key) AS customers
+        WHERE m.zip_code = a.zip_code) AS customers
 FROM {gold}.fact_competitor_count c
 JOIN {gold}.fact_market_area_zip a ON a.zip_code = c.zip_code AND a.area_type = 'Client location'
 JOIN {gold}.dim_client_location cl USING (client_location_key)
@@ -239,59 +296,76 @@ FROM m CROSS JOIN (VALUES {scenario_values}) AS s(scenario_order, pct)
 UNION ALL
 SELECT m.client_name, 50, 'Median food hub', 100.0 * md.revenue / m.market_dollars, md.revenue FROM m CROSS JOIN median md;
 
--- Expansion Blueprint: each candidate city at each coverage and level. Uses the client's own benchmark and
--- revenue per customer (first client location). Year 1 = level penetration x target market x revenue per
--- customer; each later year grows by the city's industry growth rate (target businesses, previous year to latest).
-CREATE OR REPLACE VIEW {gold}.vw_expansion_city AS
+-- Expansion Blueprint: each candidate city at each coverage, level and segment, with the client's benchmark
+-- (vw_benchmark_level) and revenue per customer (sum of ARC x CD). Year 1 = level penetration x target market x
+-- revenue per customer. Growth a year = the city's change in target businesses (ZIP Code Business Patterns,
+-- previous year to latest), for every segment.
+-- Rows marked is_today: each client location's own area, at coverages inside its radius, for comparison.
+CREATE OR REPLACE VIEW {gold}.vw_expansion_city_segment AS
 WITH coverage AS (SELECT CAST(miles AS DOUBLE) AS miles FROM (VALUES {coverage_values}) AS c(miles)),
 zips AS (
     SELECT a.area_name AS city, a.area_order, a.chosen, false AS is_today, c.miles, a.zip_code
     FROM {gold}.fact_market_area_zip a JOIN coverage c ON a.distance_miles <= c.miles
     WHERE a.area_type = 'Expansion city'
     UNION ALL
-    -- today's area, for comparison: only at coverages inside the client's own radius
     SELECT cl.location_name || ' (today)', 0, false, true, c.miles, a.zip_code
     FROM {gold}.fact_market_area_zip a
     JOIN {gold}.dim_client_location cl USING (client_location_key)
-    JOIN coverage c ON a.distance_miles <= c.miles AND c.miles <= {radius_miles}
+    JOIN {gold}.vw_operating_radius_setting r USING (client_location_key)
+    JOIN coverage c ON a.distance_miles <= c.miles AND c.miles <= r.radius_miles
     WHERE a.area_type = 'Client location'
 ),
 counts AS (
-    SELECT z.city, z.area_order, z.chosen, z.is_today, z.miles,
-           sum(t.count) FILTER (WHERE ta.segment_name = 'b2b' AND t.year = {zbp_year}) AS businesses,
-           sum(t.count) FILTER (WHERE ta.segment_name = 'b2b' AND t.year = {prev_year}) AS businesses_previous,
-           sum(t.count) FILTER (WHERE ta.segment_name = 'b2c') AS households
+    SELECT z.city, z.area_order, z.chosen, z.is_today, z.miles, ta.segment_name,
+           sum(t.count) FILTER (WHERE t.is_current) AS target_market,
+           sum(t.count) FILTER (WHERE ta.source = 'ZIP Code Business Patterns' AND t.year = {zbp_year}) AS businesses,
+           sum(t.count) FILTER (WHERE ta.source = 'ZIP Code Business Patterns' AND t.year = {prev_year})
+               AS businesses_previous,
+           sum(t.count) FILTER (WHERE ta.source = 'American Community Survey' AND t.is_current) AS households
     FROM zips z
     JOIN {gold}.fact_target_market_count t USING (zip_code)
     JOIN {gold}.dim_target_market_attribute ta USING (attribute_key)
     GROUP BY ALL
 ),
-home AS (SELECT min(client_location_key) AS client_location_key FROM {gold}.dim_client_location),
-levels AS (
-    SELECT b.level_order, b.level,
-           max(b.penetration_pct) FILTER (WHERE b.segment_name = 'b2b') AS b2b_pct,
-           max(b.penetration_pct) FILTER (WHERE b.segment_name = 'b2c') AS b2c_pct
-    FROM {gold}.vw_benchmark_level b JOIN home USING (client_location_key) GROUP BY ALL
+growth AS (
+    SELECT city, miles, sum(businesses) / nullif(sum(businesses_previous), 0) - 1 AS growth_rate
+    FROM counts GROUP BY ALL
 ),
-rpc AS (
-    SELECT max(revenue_per_customer) FILTER (WHERE segment_name = 'b2b') AS b2b,
-           max(revenue_per_customer) FILTER (WHERE segment_name = 'b2c') AS b2c
-    FROM {gold}.vw_revenue_per_customer JOIN home USING (client_location_key)
-),
-yearly AS (
-    SELECT c.*, l.level_order, l.level, c.businesses / nullif(c.businesses_previous, 0) - 1 AS growth_rate,
-           l.b2b_pct / 100 * c.businesses AS b2b_customers_needed,
-           l.b2c_pct / 100 * c.households AS b2c_customers_needed,
-           l.b2b_pct / 100 * c.businesses * r.b2b AS year1_b2b,
-           l.b2c_pct / 100 * c.households * r.b2c AS year1_b2c
-    FROM counts c CROSS JOIN levels l CROSS JOIN rpc r
-)
+levels AS (SELECT segment_name, level_order, level, penetration_pct FROM {gold}.vw_benchmark_level),
+rpc AS (SELECT segment_name, value_basis, revenue_per_customer FROM {gold}.vw_revenue_per_customer)
 SELECT (SELECT any_value(client_name) FROM {gold}.dim_client_location) AS client_name,
-       city, area_order, coalesce(chosen, false) AS chosen, is_today, miles, CAST(miles AS INTEGER) || ' miles' AS coverage,
+       c.city, c.area_order, coalesce(c.chosen, false) AS chosen, c.is_today, c.miles,
+       CAST(c.miles AS INTEGER) || ' miles' AS coverage, c.segment_name, r.value_basis, l.level_order, l.level,
+       coalesce(c.target_market, 0) AS target_market, coalesce(c.businesses, 0) AS businesses,
+       coalesce(c.businesses_previous, 0) AS businesses_previous, coalesce(c.households, 0) AS households,
+       l.penetration_pct AS level_penetration_pct, r.revenue_per_customer,
+       l.penetration_pct / 100 * c.target_market AS customers_needed,
+       l.penetration_pct / 100 * c.target_market * r.revenue_per_customer AS year1_revenue,
+       100 * g.growth_rate AS growth_pct
+FROM counts c
+JOIN levels l USING (segment_name)
+JOIN rpc r USING (segment_name)
+JOIN growth g USING (city, miles);
+
+-- Expansion Blueprint: each candidate city at each coverage and level, all segments together.
+-- b2b_ / b2c_ columns are kept for the current reports (NULL when the client has no such segment).
+CREATE OR REPLACE VIEW {gold}.vw_expansion_city AS
+WITH yearly AS (
+    SELECT client_name, city, area_order, chosen, is_today, miles, coverage, level_order, level,
+           sum(businesses) AS businesses, sum(households) AS households, any_value(growth_pct) / 100 AS growth_rate,
+           sum(customers_needed) FILTER (WHERE segment_name = 'b2b') AS b2b_customers_needed,
+           sum(customers_needed) FILTER (WHERE segment_name = 'b2c') AS b2c_customers_needed,
+           sum(year1_revenue) FILTER (WHERE segment_name = 'b2b') AS year1_b2b,
+           sum(year1_revenue) FILTER (WHERE segment_name = 'b2c') AS year1_b2c,
+           sum(year1_revenue) AS year1_revenue
+    FROM {gold}.vw_expansion_city_segment
+    GROUP BY client_name, city, area_order, chosen, is_today, miles, coverage, level_order, level
+)
+SELECT client_name, city, area_order, chosen, is_today, miles, coverage,
        level_order, level, businesses, households, 100 * growth_rate AS growth_pct,
-       b2b_customers_needed, b2c_customers_needed, year1_b2b, year1_b2c, year1_b2b + year1_b2c AS year1_revenue,
-       (year1_b2b + year1_b2c) * (CASE WHEN growth_rate = 0 THEN {years}
-                                        ELSE (power(1 + growth_rate, {years}) - 1) / growth_rate END) AS five_year_revenue,
+       b2b_customers_needed, b2c_customers_needed, year1_b2b, year1_b2c, year1_revenue,
+       year1_revenue * (CASE WHEN growth_rate = 0 THEN {years}
+                             ELSE (power(1 + growth_rate, {years}) - 1) / growth_rate END) AS five_year_revenue,
        miles = {cmp_miles} AND level = '{cmp_level}' AS is_comparison,
        miles = {rec_miles} AND level = '{rec_level}' AS is_recommended
 FROM yearly;
@@ -537,7 +611,7 @@ counts AS (
     GROUP BY ALL
 ),
 potential AS (
-    SELECT client_location_key, zip_code, any_value(level) AS level, sum(potential) AS potential,
+    SELECT zip_code, any_value(level) AS level, sum(potential) AS potential,
            sum(customers) AS customers
     FROM {gold}.vw_potential_zip WHERE level_order = 1 GROUP BY ALL
 ),
@@ -555,7 +629,7 @@ SELECT '{client_name}' AS client_name, a.client_location_key, cl.location_name A
 FROM counts c
 JOIN area a USING (zip_code)
 JOIN {gold}.dim_client_location cl ON cl.client_location_key = a.client_location_key
-LEFT JOIN potential p ON p.client_location_key = a.client_location_key AND p.zip_code = a.zip_code
+LEFT JOIN potential p ON p.zip_code = a.zip_code
 LEFT JOIN ideal i ON i.zip_code = a.zip_code
 ORDER BY c.partner_kind, priority_rank;
 

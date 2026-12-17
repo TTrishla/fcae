@@ -14,7 +14,7 @@ from typing import Any
 
 import duckdb
 
-from pipelines.common.config import Settings, active_clients, load_settings, schema
+from pipelines.common.config import Settings, active_clients, client_segments, load_settings, schema
 from pipelines.common.warehouse import (
     RunLogEntry, connect, log_run, new_run_id, now, q, render_sql, run_sql_script,
 )
@@ -49,6 +49,8 @@ CHECKS: list[Check] = [
     Check("client_location_known", "reject",
           "client_location_id NOT IN (SELECT client_location_id FROM client_locations)",
           "line's client location is in the client config"),
+    Check("segment_assigned", "reject", "COALESCE(customer_segment, '') = ''",
+          "line has a customer segment (from its channel or the segment column)"),
     Check("exact_duplicate_line", "reject", "dup_rank > 1",
           "identical raw line already seen (re-export); first copy kept"),
     Check("refund_sign_consistent", "warn",
@@ -76,11 +78,27 @@ def sql_str(value: str) -> str:
 
 
 def channel_case(client: dict[str, Any]) -> str:
-    """customer_segment from each transaction source's channel (b2b / b2c for now)."""
-    mapping = client["silver"]["customer_segment_by_channel"]
-    whens = " ".join(f"WHEN b._source_system = {sql_str(s['source_system'])} THEN {sql_str(mapping[s['channel']])}"
+    """Each line's customer_segment (lower case): from a column in the data when silver.customer_segment_column
+    is set (values renamed with customer_segment_values), else from the transaction source's channel."""
+    cfg = client["silver"]
+    column = cfg.get("customer_segment_column")
+    if column:
+        raw = f"lower(trim(b.{q(column)}))"
+        renames = {str(k).strip().lower(): str(v).strip().lower()
+                   for k, v in (cfg.get("customer_segment_values") or {}).items()}
+        whens = " ".join(f"WHEN {raw} = {sql_str(k)} THEN {sql_str(v)}" for k, v in renames.items())
+        return f"CASE {whens} ELSE NULLIF({raw}, '') END" if whens else f"NULLIF({raw}, '')"
+    mapping = cfg["customer_segment_by_channel"]
+    whens = " ".join(f"WHEN b._source_system = {sql_str(s['source_system'])} "
+                     f"THEN {sql_str(str(mapping[s['channel']]).strip().lower())}"
                      for s in client["sources"] if s.get("channel"))
     return f"CASE {whens} END"
+
+
+def project_id_expr(client: dict[str, Any]) -> str:
+    """The project a line belongs to (several instalment invoices can share one), or NULL when the client has none."""
+    column = client["silver"].get("project_id_column")
+    return f"NULLIF(trim(b.{q(column)}), '')" if column else "CAST(NULL AS VARCHAR)"
 
 
 def customer_type_expr(client: dict[str, Any]) -> str:
@@ -124,6 +142,81 @@ def run_checks(con: duckdb.DuckDBPyConnection, client: dict[str, Any], run_id: s
     return results
 
 
+# Soft checks on the whole silver table (warn only; nothing is removed). docs/build/step-03-segments-arc-penetration.md
+PROFILE_CHECKS = {
+    "data_history": "the data covers at least 12 months (the analysis is annual: last 12 months)",
+    "segment_in_config": "every segment in the data is listed in the client config's segments",
+    "value_basis_fit": "each segment's value basis (customer, transaction, project) suits how its customers buy",
+}
+SINGLE_PURCHASE_LIMIT = 1.2   # purchases per customer a year below this on the customer basis: IDs may not be reused
+REPEAT_PURCHASE_LIMIT = 2.0   # at or above this on the transaction basis: customers are identifiable, use customer
+
+
+def months_of_data(con: duckdb.DuckDBPyConnection, table: str) -> int:
+    """Months the data covers: first to last invoice date (inclusive) / 30.44, rounded (as gold vw_data_coverage)."""
+    days = con.execute(f"SELECT CAST(max(invoice_date) AS DATE) - CAST(min(invoice_date) AS DATE) + 1 "
+                       f"FROM {table}").fetchone()[0]
+    return round((days or 0) / 30.44)
+
+
+def basis_findings(con: duckdb.DuckDBPyConnection, client: dict[str, Any], table: str) -> tuple[int, list[str]]:
+    """Lines affected and one message per segment whose value basis may not fit (last 12 months of data)."""
+    stats = {seg: (lines, purchases, no_project) for seg, lines, purchases, no_project in con.execute(f"""
+        SELECT customer_segment, count(*),
+               count(DISTINCT invoice_number) FILTER (WHERE revenue > 0)
+                   / nullif(count(DISTINCT customer_id) FILTER (WHERE revenue > 0), 0),
+               count(*) FILTER (WHERE COALESCE(project_id, '') = '')
+        FROM {table}
+        WHERE CAST(invoice_date AS DATE) > (SELECT CAST(max(invoice_date) AS DATE) FROM {table}) - 365
+        GROUP BY 1""").fetchall()}
+    rows, messages = 0, []
+    for seg in client_segments(client):
+        name, basis = seg["segment"], seg["value_basis"]
+        if name not in stats:
+            continue
+        lines, purchases, no_project = stats[name]
+        if basis == "customer" and purchases is not None and purchases < SINGLE_PURCHASE_LIMIT:
+            rows += lines
+            messages.append(f"{name}: customers bought {purchases:.1f} times a year on average; if customer IDs "
+                            "are not reused (walk-in sales), consider the transaction basis")
+        elif basis == "transaction" and purchases is not None and purchases >= REPEAT_PURCHASE_LIMIT:
+            rows += lines
+            messages.append(f"{name}: customers are identifiable and bought {purchases:.1f} times a year on "
+                            "average; the customer basis fits")
+        elif basis == "project" and no_project:
+            rows += no_project
+            messages.append(f"{name}: {no_project} lines have no project ID (each counts its invoice as the project)")
+    return rows, messages
+
+
+def run_profile_checks(con: duckdb.DuckDBPyConnection, client: dict[str, Any], run_id: str) -> list[tuple[str, str, int]]:
+    """The PROFILE_CHECKS, written to ops.dq_results like the line checks (rows = lines the finding concerns)."""
+    ops, name, table = q(schema(client, "ops")), client["display_name"], silver_table(client)
+    total = con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+    months = months_of_data(con, table)
+    configured = [s["segment"] for s in client_segments(client)]
+    unlisted = con.execute(f"SELECT customer_segment, count(*) FROM {table} "
+                           f"WHERE customer_segment NOT IN (SELECT unnest(?)) GROUP BY 1 ORDER BY 1",
+                           [configured]).fetchall()
+    basis_rows, basis_messages = basis_findings(con, client, table)
+    findings = {
+        "data_history": (total if months < 12 else 0,
+                         f"the data covers {months} months: not enough for an annual analysis" if months < 12
+                         else f"the data covers {months} months"),
+        "segment_in_config": (sum(n for _, n in unlisted),
+                              "segments not in the config: " + ", ".join(s for s, _ in unlisted) if unlisted
+                              else PROFILE_CHECKS["segment_in_config"]),
+        "value_basis_fit": (basis_rows, "; ".join(basis_messages) or PROFILE_CHECKS["value_basis_fit"]),
+    }
+    results = []
+    for check, (rows, description) in findings.items():
+        status = "pass" if rows == 0 else "warning"
+        con.execute(f"INSERT INTO {ops}.dq_results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    [run_id, name, check, "warn", rows, status, description, now()])
+        results.append((check, status, rows))
+    return results
+
+
 def assert_unique_lines(con: duckdb.DuckDBPyConnection, client: dict[str, Any]) -> None:
     dupes = con.execute(f"SELECT count(*) FROM (SELECT invoice_number, line_id FROM {silver_table(client)} "
                         "GROUP BY 1, 2 HAVING count(*) > 1)").fetchone()[0]
@@ -142,6 +235,7 @@ def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tup
             run_sql_script(con, render_sql(settings, "silver/staged.sql", bronze_table=bronze_table(client),
                                            channel_case=channel_case(client), zcta_file=str(zcta),
                                            customer_type=customer_type_expr(client),
+                                           project_id=project_id_expr(client),
                                            client_locations_values=client_locations_values(client)))
             con.execute("BEGIN TRANSACTION")
             in_tx = True
@@ -150,6 +244,7 @@ def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tup
                                            ops=q(schema(client, "ops")), run_id=run_id,
                                            client_name=name.replace("'", "''")))
             assert_unique_lines(con, client)
+            checks += run_profile_checks(con, client, run_id)
             rows_out = con.execute(f"SELECT count(*) FROM {silver_table(client)}").fetchone()[0]
             entry = RunLogEntry(PIPELINE, name, "bronze", client["bronze"]["table"], "success", rows_in, rows_out)
             log_run(con, client, run_id, entry, started, now())
