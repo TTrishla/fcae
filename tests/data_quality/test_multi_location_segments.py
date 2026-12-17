@@ -241,7 +241,8 @@ def test_expansion_uses_the_client_benchmark(multi) -> None:
         assert level_pct == client_pct and rpc == value
     segs = {r[0] for r in multi(f"SELECT DISTINCT segment_name FROM {G}.vw_expansion_city_segment")}
     assert segs == {"b2b", "b2c", "b2g"}
-    total, parts = one(multi(f"""SELECT sum(c.year1_revenue), (SELECT sum(year1_revenue) FROM {G}.vw_expansion_city_segment)
+    # the city view sums the segments at the full level, then ramps year 1 up from today's share
+    total, parts = one(multi(f"""SELECT sum(c.full_level_revenue), (SELECT sum(year1_revenue) FROM {G}.vw_expansion_city_segment)
                                  FROM {G}.vw_expansion_city c"""))
     assert total == pytest.approx(parts)
 

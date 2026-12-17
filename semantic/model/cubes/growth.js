@@ -128,6 +128,7 @@ cube(`cross_selling_customer`, {
     customer_type: { sql: `customer_type`, type: `string` },
     customer_status: { sql: `customer_status`, type: `string` },
     referral_tag: { sql: `referral_tag`, type: `string` },
+    last_12_months: { sql: `last_12_months`, type: `string`, title: `Last 12 months`, description: `The referral tag in plain words.` },
     product_to_offer: { sql: `product_to_offer`, type: `string` },
     because_they_buy: { sql: `because_they_buy`, type: `string` },
   },

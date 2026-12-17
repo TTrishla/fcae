@@ -35,8 +35,9 @@ The measure is always called CD; only the unit it counts changes. ARC × CD = th
 segment. Summed over products it is the segment's revenue per unit.
 
 **Penetration** (per zip code and segment) = customers in the zip code ÷ target market in the zip code × 100.
-Customers are buyers (a positive line) placed by their own zip code, in the segment of the sale: a customer who buys
-in two segments counts in both. Client level: the zip codes of every location's operating area, each counted once.
+Customers are buyers (a positive line) in the last 12 months (`market.benchmark.penetration_months`, so customers
+and revenue cover the same year), placed by their own zip code, in the segment of the sale: a customer who buys in
+two segments counts in both. Client level: the zip codes of every location's operating area, each counted once.
 
 **Benchmark levels** (Poor to Remarkable) = percentiles 40 to 90 of penetration over the client's zip codes with
 customers, after excluding the unusually high ones (above Q3 + 1.5 × IQR). One set per segment for the whole client.
@@ -198,7 +199,8 @@ partners, zip profiles and the client's customers all join on zip_code
 | `vw_penetration_zip`, `vw_benchmark_level` | zip × segment; segment × level | penetration and levels for the whole client |
 | `vw_potential_zip` | zip × segment × level | level % × target market × revenue per unit − revenue earned |
 | `vw_product_potential_zip`, `vw_product_potential` | zip × segment × product × level; segment × product × level | level % × target market × ARC × CD − product revenue earned |
-| `vw_expansion_city`, `vw_expansion_city_segment` | city × coverage × level (× segment) | the client benchmark and ARC × CD applied to each candidate city |
+| `vw_expansion_city_segment` | city × coverage × level × segment | the client benchmark × target market × revenue per customer (full level) |
+| `vw_expansion_city`, `vw_expansion_path` | city × coverage × level; city × year | segments summed; year 1 ramps up from the share of the full level the client reaches at home today, to the full level by `expansion.ramp_years` |
 | `vw_data_coverage` | client | first and last date, months of data, flag and the report sentence |
 
 ## 6. Silver checks

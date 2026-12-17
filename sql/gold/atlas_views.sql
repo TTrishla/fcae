@@ -286,6 +286,8 @@ offers AS (
 SELECT c.client_name, c.customer_id, c.customer_name, s.segment_name, c.customer_type, n.customer_status,
        CASE WHEN n.customer_status = 'Previous' THEN 'Referral previous customer'
             ELSE 'Referral current customer' END AS referral_tag,
+       CASE WHEN n.customer_status = 'Previous' THEN 'No purchase in 12 months'
+            ELSE 'Bought in the last 12 months' END AS last_12_months,
        o.product_to_offer, o.because_they_buy, o.attach_rate_pct
 FROM offers o
 JOIN {gold}.dim_customer c USING (customer_key)

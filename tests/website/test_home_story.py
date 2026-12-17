@@ -11,7 +11,7 @@ G = "gold_fcae_foodhub"
 NUMBERS = ["lines_received", "sources", "clean_lines", "customers", "categories", "years", "revenue_12m",
            "half_miles", "reach_miles", "b2b_customers", "b2c_customers", "current_customers", "new_customers",
            "previous_customers", "competitors", "market_dollars", "median_food_hub", "times_smaller",
-           "home_potential", "goal", "goal_year", "five_year_total", "city_1", "city_2",
+           "home_potential", "goal", "goal_share_pct", "five_year_total", "city_1", "city_2",
            *(f"year_{k}" for k in range(1, 6)), *(f"{s}_ideal_{x}" for s in ("b2b", "b2c") for x in ("miles", "times"))]
 TEXTS = ["city_1_name", "city_2_name", "strategic_1", "acquisition_1",
          *(f"{s}_ideal_{x}" for s in ("b2b", "b2c") for x in ("month", "category", "type"))]
@@ -37,7 +37,7 @@ def test_facts_match_their_views(gold_run, settings, foodhub, db) -> None:
     assert facts["current_customers"] + facts["new_customers"] + facts["previous_customers"] == facts["customers"]
     assert facts["b2b_customers"] + facts["b2c_customers"] == facts["customers"]
     path = db(f"SELECT max(running_total), max(goal_reached_year) FROM {G}.vw_expansion_path")[0]
-    assert abs(facts["five_year_total"] - path[0]) < 0.01 and facts["goal_year"] == path[1]
+    assert abs(facts["five_year_total"] - path[0]) < 0.01 and facts.get("goal_year") == path[1]
     assert facts["year_5"] == facts["five_year_total"]
     assert len(story(settings, foodhub)["points"]) == facts["customers"]
 
@@ -98,3 +98,15 @@ def test_last_page_asks_for_an_email(gold_run, settings, foodhub) -> None:
     assert "mailto" not in render(data, "", "your-turn", "")  # no address set: nothing shown
     assert "mailto" not in render(data, "", "your-turn", "x@y\"><script>")  # only a real address
     assert settings.contact["email"] == "thakurta@mail.uc.edu"
+
+
+def test_rabbit_shows_the_approval_form_only_at_the_end(gold_run, settings, foodhub) -> None:
+    """The small rabbit in the corner of the last scene says the plan is agreed on a form before the final
+    reports; no other page carries it."""
+    data = story(settings, foodhub)
+    end = render(data, "", "your-turn")
+    assert end.count('data-role="helper"') == 1
+    assert "Strategic approval form" in end
+    assert "Before we build your final reports, we agree the plan together on this form." in end
+    for key, *_ in PAGES[:-1]:
+        assert 'data-role="helper"' not in render(data, "", key)

@@ -310,5 +310,6 @@ def test_product_and_segment_cubes_match_gold(cube, db) -> None:
     year1 = cube({"measures": ["expansion_city_segment.year1_revenue"], "dimensions": ["expansion_city_segment.city"],
                   "filters": [{"member": "expansion_city_segment.level", "operator": "equals", "values": ["Remarkable"]},
                               {"member": "expansion_city_segment.miles", "operator": "equals", "values": ["30"]}]})
-    expected = dict(db(f"SELECT city, year1_revenue FROM {G}.vw_expansion_city WHERE level = 'Remarkable' AND miles = 30"))
+    # segment rows are at the full level; the city view ramps year 1 up from there
+    expected = dict(db(f"SELECT city, full_level_revenue FROM {G}.vw_expansion_city WHERE level = 'Remarkable' AND miles = 30"))
     assert {r["city"]: pytest.approx(float(r["year1_revenue"])) for r in year1} == expected
