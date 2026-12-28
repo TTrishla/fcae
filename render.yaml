@@ -1,0 +1,11 @@
+# Hosts the Growth Analyst on Render's free plan. Guide: docs/build/step-06-hosting.md
+services:
+  - type: web
+    name: fcae-growth-analyst
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"   # a push must not cut off a question
+    envVars:
+      - key: GEMINI_API_KEY    # typed in on Render when the service is created, never kept here
+        sync: false

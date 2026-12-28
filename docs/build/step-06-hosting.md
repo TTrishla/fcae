@@ -19,8 +19,8 @@ Facts read on 2026-12-27; check them again before paying.
 
 **Recommendation: Render, free plan.** Everything is then free. The first visitor after a quiet quarter of an hour waits
 about a minute; tell the judges, or open the link shortly before. If the free plan proves too slow (0.1 CPU, not
-tested), the $7 plan is one click and does not sleep. The app used about 165 MB when idle on a Mac; memory while a
-question runs is not measured.
+tested), the $7 plan is one click and does not sleep. On a Mac the app used 157 MB when idle and at most
+265 MB during a real question, which took 83 seconds (2026-12-28).
 
 ## Steps for the owner
 
@@ -35,9 +35,9 @@ question runs is not measured.
    takes and how many requests AI Studio counted, then correct step 2.
 4. Commit and push the branch. On GitHub, run the action **Hosted analyst image**: it builds the image and starts it.
    (The Run button appears once the workflow is on `main`; before that, a pull request runs it.)
-5. **Render** ([dashboard.render.com](https://dashboard.render.com)): New → Web Service → this repository and branch.
-   Language: Docker. Instance: Free. Environment variable: `GEMINI_API_KEY`. Health check path: `/healthz`.
-   Turn auto-deploy off, so a push does not cut off a question.
+5. **Render:** open <https://render.com/deploy?repo=https://github.com/TTrishla/fcae/tree/growth-analyst-agent>
+   (after the merge, without `/tree/growth-analyst-agent`). It reads `render.yaml`: Docker, free plan, `/healthz`,
+   auto-deploy off. Paste `GEMINI_API_KEY` when asked.
 6. **Tell the app how many proxies Render has.** Send an empty question; it is refused and costs nothing:
    `curl -H 'Content-Type: application/json' -d '{"question":" "}' https://<your-app>.onrender.com/api/analyst`.
    The Render log then shows `X-Forwarded-For entries: N`. Add the environment variable `TRUSTED_PROXIES` = N.
@@ -95,6 +95,6 @@ The build makes the synthetic data (seeded), downloads the public Census files a
 
 **Checked:** the build steps, in a clean copy of the allowed files with the locked packages (gold needed 910 MB of
 memory); the server from that copy; tests in `tests/website/test_hosted.py`. **Not checked:** the Dockerfile itself (no
-Docker on this computer), anything on Render, a real question.
+Docker on this computer), anything on Render.
 
 Try it here: `GEMINI_API_KEY=... make hosted` → http://127.0.0.1:8080 (`HOST` and `PORT` change the address).
