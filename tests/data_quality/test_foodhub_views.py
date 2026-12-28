@@ -8,9 +8,11 @@ G = "gold_fcae_foodhub"
 
 def test_views_exist(gold_run, db) -> None:
     from pipelines.gold.build import ATLAS_VIEWS
-    names = {r[0] for r in db("SELECT table_name FROM information_schema.tables WHERE table_schema = ? "
-                              "AND table_type = 'VIEW'", [G])}
-    assert set(ATLAS_VIEWS) <= names
+    kinds = dict(db("SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = ?", [G]))
+    assert set(ATLAS_VIEWS) <= set(kinds)
+    # the two gold fact tables every downstream view reads are stored as tables
+    assert kinds["gold_fact_arc_cd"] == kinds["gold_fact_zip_penetration"] == "BASE TABLE"
+    assert all(kinds[n] == "VIEW" for n in ATLAS_VIEWS if not n.startswith("gold_fact_"))
 
 
 def test_arc_cd_math(gold_run, db) -> None:

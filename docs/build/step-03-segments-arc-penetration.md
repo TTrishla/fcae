@@ -46,10 +46,25 @@ customers, after excluding the unusually high ones (above Q3 + 1.5 × IQR). One 
 = level penetration % × target market × ARC × CD − the product's revenue already earned in that zip code in the last
 12 months (never below 0).
 
-Level % × target market always counts **customers** (businesses or households). On the transaction and project bases
-that means one new customer is valued at one transaction or one project. That is intended: those bases are chosen
-exactly when repeat visits can't be counted. How often customers buy (transactions or projects per customer) is
-extra information for other business questions and never enters the formula.
+**Customer count = ARC's unit** (agreed 2026-12-17). Penetration, the benchmark levels and potential count customers in
+the same unit ARC divides by, so customers × ARC always adds back to revenue:
+
+| Value basis | Customers counted | Example: 4 sales from 2 IDs, $35 each |
+| --- | --- | --- |
+| customer | distinct customers | 2 customers × $70 = $140 |
+| transaction | distinct invoices: customers can't be identified, so each sale is one customer | 4 customers × $35 = $140 |
+| project | distinct projects (an invoice without a project ID is its own project) | a builder with 3 clients and 4 projects at $550: 4 × $550 = $2,200 |
+
+Counting customer IDs on the transaction basis would halve the example ($70); counting distinct clients on the
+project basis would undercount ($1,650) unless projects per client entered the formula, and frequency never does.
+On the transaction basis an unidentified regular counts once per visit, so penetration can read high. That comes
+from the data (no reusable customer ID), not from the model: reports say so as a data-quality note, and the real
+fix is to identify customers in Data Foundation and move the segment to the customer basis. What stays on real
+customers: the geography (market area, target market, distance bands, the 85% operating radius).
+
+Level % × target market therefore counts customers in the segment's unit (businesses or households on the customer
+basis). How often customers buy (transactions or projects per customer) is extra information for other business
+questions and never enters the formula.
 
 **Data history.** The window is always the last 12 months. Silver measures how much history the data covers and every
 report states it: "Based on N months of data", with a flag:
@@ -187,15 +202,22 @@ partners, zip profiles and the client's customers all join on zip_code
 - Later: nationwide and region-wide clients need an analyst filter on the market area (a list of states, a region, a
   custom zip list). It plugs into the same place (which zip codes make up the client area), so nothing after it changes.
 
-## 5. The calculation layer (gold views)
+## 5. The calculation layer (gold fact tables and views)
 
-| View | Grain | Rule |
+Two gold fact tables hold what every downstream view reads; they are built once, stored as tables and exported
+like the star schema. The views below them only read them, so a rule change in either reaches every report without
+code changes (the customer-count rule changed one table and 17 views followed).
+True star: the shared tables, `dim_target_market_attribute` and every view between them join through surrogate
+keys (`segment_key`, `product_key`), never segment or product names; a config segment name is resolved to its
+key once, when the dimension rows are built. A test checks each grain is unique and no key is an orphan.
+
+| Table or view | Grain | Rule |
 | --- | --- | --- |
-| `vw_arc_cd` | segment × product (+ `All` rows on the customer basis for the Atlas) | **the one source of ARC and CD**, by value basis, last 12 months |
-| `vw_current_region_arc_cd` | product | Atlas view, now read from `vw_arc_cd` (`All` rows) |
-| `vw_revenue_per_customer` | segment | revenue and buyers in the last 12 months; revenue per unit = Σ ARC × CD |
+| `gold_fact_arc_cd` (table) | segment × product: keys `segment_key` → dim_customer_segment, `product_key` → dim_product_services (+ `All` rows, segment_key 0, on the customer basis for the Atlas) | **the one source of ARC and CD**, by value basis, last 12 months |
+| `vw_current_region_arc_cd` | product | Atlas view, now read from `gold_fact_arc_cd` (`All` rows) |
+| `vw_revenue_per_customer` | segment | revenue and buyers (in the segment's unit) in the last 12 months; revenue per unit = Σ ARC × CD |
 | `vw_operating_radius_setting` | client location | suggested radius (85% band edge), confirmed radius (file), radius used, status |
-| `vw_market_zip` | zip code × segment, client level | target market, customers (each once), revenue; the nearest location and its distance band as attributes |
+| `gold_fact_zip_penetration` (table) | zip code × segment, client level: keys `zip_code`, `segment_key` → dim_customer_segment, `client_location_key` → dim_client_location (nearest) | target market, customers in the segment's unit (each once), revenue; the nearest location and its distance band as attributes |
 | `vw_penetration_zip`, `vw_benchmark_level` | zip × segment; segment × level | penetration and levels for the whole client |
 | `vw_potential_zip` | zip × segment × level | level % × target market × revenue per unit − revenue earned |
 | `vw_product_potential_zip`, `vw_product_potential` | zip × segment × product × level; segment × product × level | level % × target market × ARC × CD − product revenue earned |
@@ -270,6 +292,8 @@ Two locations (Test HQ, radius 20 miles; Test Parma, 10 miles; the areas overlap
 - b2b is one number for the client: customer C1 bought at both locations and is counted once.
 - On the project basis only instalments billed in the last 12 months count (project P-1's 2024 instalments are older),
   which is the effect of the 12-month rule on long projects.
+- Penetration counts the same units: zip 44107 has 3 b2c customers (C3's three invoices, transaction basis) and zip
+  44114 has 2 b2g customers (the schools' projects P-1 and P-2, project basis); b2b counts C1 and C2 once each.
 - In a zip code with 100 target households and a Remarkable level of 2%, b2c Produce potential =
   2% × 100 × $35 = $70 a year, minus what b2c Produce already earns there.
 
@@ -322,7 +346,7 @@ Lakeshore Harvest Warehouse,30
 | 1 | b2b | Business customers (wholesale invoicing) | customer |
 | 2 | b2c | Households ordering online | customer |
 
-ARC from the real data (`vw_arc_cd`, last 12 months), Produce:
+ARC from the real data (`gold_fact_arc_cd`, last 12 months), Produce:
 
 | Segment | Revenue | Customers who bought Produce | All customers | ARC | CD | ARC × CD |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -375,7 +399,7 @@ Sample sales (last 12 months):
 | I-502 | Westlake spa | ACME | CORP → b2b | Facial | $600 |
 | I-503 | Westlake spa | BOLT | CORP → b2b | Massage | $900 |
 
-`vw_arc_cd`:
+`gold_fact_arc_cd`:
 
 | Segment (unit) | Product | Revenue | Units with it | All units | ARC | CD | ARC × CD |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -385,7 +409,7 @@ Sample sales (last 12 months):
 | b2b (customer) | Facial | $600 | 1 customer | 2 | $600.00 | 50% | $300.00 |
 
 - The b2c unit is the transaction (T-101, T-102, T-103), not the customer: `WALKIN` is not a person, so counting it
-  as a customer would make every walk-in one person worth $250.
+  as a customer would make every walk-in one person worth $250. Penetration counts the same unit: 3 b2c customers.
 - ACME bought at both branches and is one b2b customer: ARC is for the client, not per location.
 - Penetration: the market area is every zip code within 8 miles of Downtown or 6 miles of Westlake, each zip code
   once; one benchmark for b2c and one for b2b.
@@ -430,7 +454,7 @@ Sample sales (last 12 months; job J-7 started 18 months ago, so its first instal
 | R-901 | (counter) | COUNTER → trade | | Lumber | $250 |
 | R-901 | (counter) | COUNTER → trade | | Fixings | $50 |
 
-`vw_arc_cd`:
+`gold_fact_arc_cd`:
 
 | Segment (unit) | Product | Revenue | Units with it | All units | ARC | CD | ARC × CD |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -455,7 +479,8 @@ Remarkable level 0.5%, so 10 homeowners at Remarkable.
 | Kitchen | 10 | × $21,000 | − $12,000 (the Patel home is in this zip code) | $198,000 |
 | Bathroom | 10 | × $4,000 | − $0 | $40,000 |
 
-One new homeowner is valued at one project, which is what the project basis means.
+One new homeowner is valued at one project, which is what the project basis means; penetration counts projects too
+(the Moore home with J-9 is one customer, a home with two projects in the year would count twice).
 
 ### 10.5 What stays the same for every client
 
@@ -469,7 +494,11 @@ One new homeowner is valued at one project, which is what the project basis mean
 
 - Reports pass: product potential by level, the value basis and data flag on the pages, segments from the config in
   the Superset builders, the public site and the Home story; the Data Foundation product chart to read ARC from
-  `vw_arc_cd`.
+  `gold_fact_arc_cd`.
+- Lines without a customer ID (walk-ins, transaction basis): today silver rejects them (`required_fields_present`
+  needs `customer_id`) and `fact_transaction` joins `dim_customer` on `customer_id`, so they never reach the counts.
+  Needed before `demo_spa` (10.3): keep them, give each a stand-in customer key (e.g. one per invoice), and report it
+  as a data-quality limit; customer-based views (new vs repeat, frequency, cross-selling) leave them out.
 - Nationwide and region-wide clients: an analyst filter on the market area.
 - The radius files are CSV, and the repo ignores `*.csv`: decide whether `config/clients/*_operating_radius.csv` may be
   committed (needed for the GitHub Pages build to show "Confirmed radius").

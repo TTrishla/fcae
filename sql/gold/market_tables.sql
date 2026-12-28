@@ -28,9 +28,11 @@ LEFT JOIN (SELECT client_location_key, max(max_miles) AS suggested_miles
 
 -- Who counts as a potential customer, per segment (client config market.target_market).
 CREATE OR REPLACE TABLE {gold}.dim_target_market_attribute AS
-SELECT '{client_name}' AS client_name, CAST(attribute_key AS INTEGER) AS attribute_key, segment_name,
-       attribute_type, source, code, official_name
-FROM (VALUES {attributes_values}) AS a(attribute_key, segment_name, attribute_type, source, code, official_name);
+SELECT '{client_name}' AS client_name, CAST(a.attribute_key AS INTEGER) AS attribute_key, s.segment_key,
+       a.segment_name, a.attribute_type, a.source, a.code, a.official_name
+FROM (VALUES {attributes_values}) AS a(attribute_key, segment_name, attribute_type, source, code, official_name)
+JOIN {gold}.dim_customer_segment s USING (segment_name)  -- the config's segment name resolved to its key once, here
+ORDER BY attribute_key;
 
 -- Areas the market is measured in: each client location's own operating radius (vw_operating_radius_setting), and
 -- each candidate expansion city (out to the widest coverage). One row per area and zip code whose centre is inside.

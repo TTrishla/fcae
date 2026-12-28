@@ -1,0 +1,16 @@
+# Nothing goes into the image unless it is listed here: no .env, no private docs, no local data, no git history.
+*
+!requirements.lock
+!ai
+!config
+!pipelines
+!sql
+!website
+!data/__init__.py
+!data/synthetic
+website/node_modules
+**/.env*
+**/__pycache__
+**/.DS_Store
+**/*.csv
+**/*.duckdb

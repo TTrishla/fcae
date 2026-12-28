@@ -4,18 +4,21 @@
 -- "As of" date = the latest transaction date in the data. Buyers = customers with a positive line.
 -- Placeholders: {gold}, {frequent_months}
 
--- ARC and CD: the one source (docs/build/step-03-segments-arc-penetration.md). One row per segment (of the sale)
+-- ARC and CD: the one source, a gold fact table (docs/build/step-03-segments-arc-penetration.md).
+-- Grain: one row per segment (of the sale)
 -- and product category, for the whole client (all locations together), last 12 months (dim_date.is_last_12_months).
 -- The unit follows the segment's value_basis: customer = the customer, transaction = the invoice, project = the
 -- project (a line without a project ID counts its invoice). Units count positive lines only.
 --   arc = product revenue / units with the product; cd_pct = units with the product / all units in the segment x 100
 --   (customer, transaction or project distribution); revenue_per_unit = arc x cd_pct / 100 = revenue / all units.
--- segment_key 0 'All segments' = every sale on the customer basis: the client-wide product view of the Atlas.
+-- One row per real segment only (every segment_key is in dim_customer_segment). The whole-client figure is an
+-- aggregation, not a segment: it is worked out from the sales lines in vw_current_region_arc_cd, never stored here.
 -- How much history the data covers is reported by vw_data_coverage, never changed here.
-CREATE OR REPLACE VIEW {gold}.vw_arc_cd AS
+DROP VIEW IF EXISTS {gold}.vw_arc_cd;  -- the earlier view, now the table below
+CREATE OR REPLACE TABLE {gold}.gold_fact_arc_cd AS
 WITH lines AS (
-    SELECT f.client_name, s.segment_key, s.segment_name, s.segment_description, s.value_basis, p.category,
-           f.amount,
+    SELECT f.client_name, s.segment_key, s.segment_name, s.segment_description, s.value_basis, p.product_key,
+           p.category, f.amount,
            CASE s.value_basis WHEN 'customer' THEN CAST(f.customer_key AS VARCHAR)
                               WHEN 'transaction' THEN f.invoice_id
                               ELSE coalesce(f.project_id, f.invoice_id) END AS unit_id
@@ -24,23 +27,16 @@ WITH lines AS (
     JOIN {gold}.dim_customer_segment s ON s.segment_key = f.segment_key
     JOIN {gold}.dim_product_services p USING (product_key)
     WHERE d.is_last_12_months
-    UNION ALL
-    SELECT f.client_name, 0, 'All segments', 'All segments', 'customer', p.category, f.amount,
-           CAST(f.customer_key AS VARCHAR)
-    FROM {gold}.fact_transaction f
-    JOIN {gold}.dim_date d USING (date_key)
-    JOIN {gold}.dim_product_services p USING (product_key)
-    WHERE d.is_last_12_months
 ),
 totals AS (
     SELECT segment_key, count(DISTINCT unit_id) FILTER (WHERE amount > 0) AS units_total
     FROM lines GROUP BY segment_key
 ),
 products AS (
-    SELECT client_name, segment_key, segment_name, segment_description, value_basis, category,
+    SELECT client_name, segment_key, segment_name, segment_description, value_basis, product_key, category,
            sum(amount) AS revenue, count(DISTINCT unit_id) FILTER (WHERE amount > 0) AS units
     FROM lines
-    GROUP BY client_name, segment_key, segment_name, segment_description, value_basis, category
+    GROUP BY client_name, segment_key, segment_name, segment_description, value_basis, product_key, category
 ),
 window_dates AS (
     SELECT min(date) AS window_start, max(date) AS window_end FROM {gold}.dim_date WHERE is_last_12_months
@@ -48,104 +44,116 @@ window_dates AS (
 SELECT p.client_name, p.segment_key, p.segment_name, p.segment_description, p.value_basis,
        CASE p.value_basis WHEN 'customer' THEN 'customer' WHEN 'transaction' THEN 'transaction'
                           ELSE 'project' END AS unit,
-       p.category, p.revenue, p.units, t.units_total,
+       p.product_key, p.category, p.revenue, p.units, t.units_total,
        p.revenue / nullif(p.units, 0)               AS arc,
        100.0 * p.units / nullif(t.units_total, 0)   AS cd_pct,
        p.revenue / nullif(t.units_total, 0)         AS revenue_per_unit,
        w.window_start, w.window_end
-FROM products p JOIN totals t USING (segment_key) CROSS JOIN window_dates w;
+FROM products p JOIN totals t USING (segment_key) CROSS JOIN window_dates w
+ORDER BY p.segment_key, p.category;
 
--- ARC and CD per product category for the whole client and every segment (customer basis), last 12 months:
--- the Customer Atlas product view, read from vw_arc_cd (segment_key 0).
+-- ARC and CD per product category for the whole client, all segments together (customer basis), last 12 months:
+-- the Customer Atlas product view. An aggregation over the segments, worked out from the sales lines: ARC and CD
+-- are ratios, so it can't be summed from gold_fact_arc_cd (a customer buying in two segments counts once here,
+-- once in each segment there). Same rules as gold_fact_arc_cd: positive lines count, last 12 months.
 CREATE OR REPLACE VIEW {gold}.vw_current_region_arc_cd AS
-SELECT client_name, category,
-       revenue                       AS category_revenue,
-       units                         AS category_customers,
-       units_total                   AS total_customers,
-       round(arc, 2)                 AS arc,
-       round(cd_pct, 2)              AS cd,
-       round(revenue_per_unit, 2)    AS arc_x_cd,
-       window_start, window_end
-FROM {gold}.vw_arc_cd
-WHERE segment_key = 0
+WITH lines AS (
+    SELECT f.client_name, p.product_key, p.category, f.customer_key, f.amount
+    FROM {gold}.fact_transaction f
+    JOIN {gold}.dim_date d USING (date_key)
+    JOIN {gold}.dim_product_services p USING (product_key)
+    WHERE d.is_last_12_months
+),
+total AS (SELECT count(DISTINCT customer_key) FILTER (WHERE amount > 0) AS customers FROM lines),
+products AS (
+    SELECT client_name, product_key, category, sum(amount) AS revenue,
+           count(DISTINCT customer_key) FILTER (WHERE amount > 0) AS customers
+    FROM lines GROUP BY client_name, product_key, category
+),
+window_dates AS (
+    SELECT min(date) AS window_start, max(date) AS window_end FROM {gold}.dim_date WHERE is_last_12_months
+)
+SELECT p.client_name, p.product_key, p.category,
+       p.revenue                                               AS category_revenue,
+       p.customers                                             AS category_customers,
+       t.customers                                             AS total_customers,
+       round(p.revenue / nullif(p.customers, 0), 2)            AS arc,
+       round(100.0 * p.customers / nullif(t.customers, 0), 2)  AS cd,
+       round(p.revenue / nullif(t.customers, 0), 2)            AS arc_x_cd,
+       w.window_start, w.window_end
+FROM products p CROSS JOIN total t CROSS JOIN window_dates w
 ORDER BY arc_x_cd DESC;
 
--- Purchase type and customer status per customer, last 3 years.
--- Repeat = purchases on 2+ distinct dates (several invoices on one day count once).
--- New = first purchase in the last 12 months; Current = bought in the last 12 months and earlier;
--- Previous = no purchase in the last 12 months.
+-- Who still buys, and who came back: one row per customer who bought in the last 3 years.
+--   purchase_type:   Repeat = bought on two or more days (several invoices on one day are one purchase), else One-time.
+--   customer_status: New = first bought in the last 12 months; Current = bought before that and since; Previous = has
+--                    not bought in the last 12 months.
 CREATE OR REPLACE VIEW {gold}.vw_customer_new_vs_repeat AS
-WITH bounds AS (
-    SELECT max(d.date) AS as_of FROM {gold}.fact_transaction f JOIN {gold}.dim_date d USING (date_key)
+WITH visits AS (   -- a customer's day of trading: net revenue, and whether anything was bought (not only returned)
+    SELECT f.customer_key, d.date, sum(f.amount) AS revenue, bool_or(f.amount > 0) AS bought,
+           max(d.date) OVER () AS last_day
+    FROM {gold}.fact_transaction f JOIN {gold}.dim_date d USING (date_key)
+    GROUP BY f.customer_key, d.date
 ),
-purchases AS (
-    SELECT f.customer_key, d.date, f.amount
-    FROM {gold}.fact_transaction f JOIN {gold}.dim_date d USING (date_key) CROSS JOIN bounds b
-    WHERE d.date > b.as_of - INTERVAL 3 YEAR
-),
-per_customer AS (
-    SELECT customer_key,
-           count(DISTINCT date) FILTER (WHERE amount > 0) AS purchase_dates,
-           min(date) FILTER (WHERE amount > 0)            AS first_purchase,
-           max(date) FILTER (WHERE amount > 0)            AS last_purchase,
-           sum(amount)                                    AS revenue
-    FROM purchases GROUP BY customer_key
+history AS (
+    SELECT customer_key, count(*) FILTER (WHERE bought) AS purchase_dates,
+           min(date) FILTER (WHERE bought) AS first_purchase, max(date) FILTER (WHERE bought) AS last_purchase,
+           CAST(sum(revenue) AS DECIMAL(38, 2)) AS revenue, any_value(last_day) - INTERVAL 12 MONTH AS year_ago
+    FROM visits
+    WHERE date > last_day - INTERVAL 3 YEAR
+    GROUP BY customer_key
+    HAVING bool_or(bought)
 )
-SELECT
-    c.client_name, c.customer_id, c.customer_name, s.segment_name,
-    p.purchase_dates, p.first_purchase, p.last_purchase, p.revenue,
-    CASE WHEN p.purchase_dates >= 2 THEN 'Repeat' ELSE 'One-time' END AS purchase_type,
-    CASE WHEN p.first_purchase > b.as_of - INTERVAL 12 MONTH THEN 'New'
-         WHEN p.last_purchase  > b.as_of - INTERVAL 12 MONTH THEN 'Current'
-         ELSE 'Previous' END                                         AS customer_status
-FROM per_customer p
+SELECT c.client_name, c.customer_id, c.customer_name, s.segment_name,
+       h.purchase_dates, h.first_purchase, h.last_purchase, h.revenue,
+       if(h.purchase_dates = 1, 'One-time', 'Repeat') AS purchase_type,
+       CASE WHEN h.last_purchase <= h.year_ago THEN 'Previous'
+            WHEN h.first_purchase <= h.year_ago THEN 'Current'
+            ELSE 'New' END AS customer_status
+FROM history h
 JOIN {gold}.dim_customer c USING (customer_key)
 JOIN {gold}.dim_customer_segment s USING (segment_key)
-CROSS JOIN bounds b
-WHERE p.purchase_dates > 0
 ORDER BY c.customer_id;
 
--- How purchases spread across each analysis year (12 months ending on the latest date), per customer.
--- One-time: 1 date; Burst: 2+ dates in one month; Occasional: 2 months; Frequent: {frequent_months}+ months.
--- client_location = where the customer spent most that year (one row per customer and year).
+-- The rhythm of buying: one row per customer and analysis year in which they bought.
+--   purchase_pattern: One-time = one day; Burst = several days in one month; Frequent = {frequent_months} or more
+--   different months; Occasional = in between.
+-- client_location is where the customer spent most that year.
 CREATE OR REPLACE VIEW {gold}.vw_customer_purchase_frequency AS
-WITH lines AS (
-    SELECT f.customer_key, f.client_location_key, f.amount, d.date, d.analysis_year, d.analysis_year_label,
-           date_trunc('month', d.date) AS month_start
+WITH spending AS (
+    SELECT f.customer_key, d.analysis_year, d.analysis_year_label, f.client_location_key, d.date, sum(f.amount) AS spent
     FROM {gold}.fact_transaction f JOIN {gold}.dim_date d USING (date_key)
     WHERE f.amount > 0
+    GROUP BY ALL
 ),
-per_year AS (
-    SELECT customer_key, analysis_year, max(analysis_year_label) AS analysis_year_label,
-           count(DISTINCT date)        AS purchase_dates,
-           count(DISTINCT month_start) AS active_months,
-           min(date)                   AS first_purchase,
-           max(date)                   AS last_purchase
-    FROM lines GROUP BY customer_key, analysis_year
+rhythm AS (
+    SELECT customer_key, analysis_year, analysis_year_label,
+           count(DISTINCT date) AS purchase_dates, count(DISTINCT date_trunc('month', date)) AS active_months,
+           min(date) AS first_purchase, max(date) AS last_purchase
+    FROM spending
+    GROUP BY customer_key, analysis_year, analysis_year_label
 ),
-main_location AS (
-    SELECT customer_key, analysis_year, arg_max(client_location_key, revenue) AS client_location_key
-    FROM (SELECT customer_key, analysis_year, client_location_key, sum(amount) AS revenue
-          FROM lines GROUP BY ALL) AS t
-    GROUP BY customer_key, analysis_year
+usual_place AS (
+    SELECT customer_key, analysis_year, client_location_key
+    FROM spending
+    GROUP BY customer_key, analysis_year, client_location_key
+    QUALIFY row_number() OVER (PARTITION BY customer_key, analysis_year
+                               ORDER BY sum(spent) DESC, client_location_key) = 1
 )
-SELECT
-    c.client_name, c.customer_id, c.customer_name, s.segment_name, cl.location_name AS client_location,
-    y.analysis_year, y.analysis_year_label,
-    y.purchase_dates, y.active_months,
-    CASE WHEN y.purchase_dates > 1
-         THEN round((y.last_purchase - y.first_purchase) / (y.purchase_dates - 1), 1) END AS avg_days_between,
-    y.first_purchase, y.last_purchase,
-    CASE WHEN y.purchase_dates = 1 THEN 'One-time'
-         WHEN y.active_months = 1 THEN 'Burst'
-         WHEN y.active_months >= {frequent_months} THEN 'Frequent'
-         ELSE 'Occasional' END AS purchase_pattern
-FROM per_year y
-JOIN main_location m USING (customer_key, analysis_year)
-JOIN {gold}.dim_client_location cl USING (client_location_key)
+SELECT c.client_name, c.customer_id, c.customer_name, s.segment_name, place.location_name AS client_location,
+       r.analysis_year, r.analysis_year_label, r.purchase_dates, r.active_months,
+       round((r.last_purchase - r.first_purchase) / nullif(r.purchase_dates - 1, 0), 1) AS avg_days_between,
+       r.first_purchase, r.last_purchase,
+       CASE WHEN r.active_months >= {frequent_months} THEN 'Frequent'
+            WHEN r.active_months > 1 THEN 'Occasional'
+            WHEN r.purchase_dates > 1 THEN 'Burst'
+            ELSE 'One-time' END AS purchase_pattern
+FROM rhythm r
+JOIN usual_place u USING (customer_key, analysis_year)
+JOIN {gold}.dim_client_location place USING (client_location_key)
 JOIN {gold}.dim_customer c USING (customer_key)
 JOIN {gold}.dim_customer_segment s USING (segment_key)
-ORDER BY c.customer_id, y.analysis_year;
+ORDER BY c.customer_id, r.analysis_year;
 
 -- New vs repeat revenue per analysis year.
 -- New = the customer's first purchase (positive line) falls in that year; Repeat = they bought in an
@@ -174,44 +182,35 @@ GROUP BY c.client_name, c.customer_id, c.customer_name, s.segment_name, cl.locat
          fy.first_year
 ORDER BY c.customer_id, l.analysis_year;
 
--- Revenue and customers by calendar month, averaged across the years of data,
--- with a seasonal index (month average / average month). Split by category and segment (of each sale);
--- 'All' rows give the totals. Months with no sales count as zero.
+-- The shape of the year: average revenue and customers per calendar month over the years of data, and seasonal_index
+-- (the month against the average month; 1 = average). Per category and segment (of each sale), with 'All' for the
+-- totals. A month without sales counts as zero.
 CREATE OR REPLACE VIEW {gold}.vw_seasonality AS
-WITH years_per_month AS (
-    SELECT month, count(DISTINCT year) AS years FROM {gold}.dim_date GROUP BY month
+WITH months AS (
+    SELECT month, count(DISTINCT year) AS years_of_data FROM {gold}.dim_date GROUP BY month
 ),
-monthly AS (
-    SELECT d.month,
-           COALESCE(p.category, 'All')     AS category,
-           COALESCE(s.segment_name, 'All') AS segment_name,
-           sum(f.amount)                   AS revenue,
-           count(DISTINCT CASE WHEN f.amount > 0 THEN f.customer_key || '-' || d.year END) AS customer_years
+sales AS (   -- each sale once for its own category and segment and once for each total it belongs to
+    SELECT f.client_name, d.month, d.year, f.customer_key, f.amount,
+           unnest([p.category, p.category, 'All', 'All'])           AS category,
+           unnest([s.segment_name, 'All', s.segment_name, 'All'])   AS segment_name
     FROM {gold}.fact_transaction f
     JOIN {gold}.dim_date d USING (date_key)
     JOIN {gold}.dim_product_services p USING (product_key)
     JOIN {gold}.dim_customer_segment s ON s.segment_key = f.segment_key
-    GROUP BY GROUPING SETS ((d.month, p.category, s.segment_name), (d.month, p.category),
-                            (d.month, s.segment_name), (d.month))
 ),
-groups AS (SELECT DISTINCT category, segment_name FROM monthly),
-grid AS (
-    SELECT g.category, g.segment_name, y.month, y.years,
-           COALESCE(m.revenue, 0) AS revenue, COALESCE(m.customer_years, 0) AS customer_years
-    FROM groups g CROSS JOIN years_per_month y
-    LEFT JOIN monthly m ON m.category = g.category AND m.segment_name = g.segment_name AND m.month = y.month
-),
-averaged AS (
-    SELECT *, revenue / years AS avg_revenue, customer_years / years AS avg_customers FROM grid
+averages AS (
+    SELECT g.client_name, g.category, g.segment_name, m.month, m.years_of_data,
+           coalesce(sum(x.amount), 0) / m.years_of_data AS revenue,
+           count(DISTINCT (x.customer_key, x.year)) FILTER (WHERE x.amount > 0) / m.years_of_data AS customers
+    FROM (SELECT DISTINCT client_name, category, segment_name FROM sales) AS g
+    CROSS JOIN months AS m
+    LEFT JOIN sales AS x ON (x.category, x.segment_name, x.month) = (g.category, g.segment_name, m.month)
+    GROUP BY g.client_name, g.category, g.segment_name, m.month, m.years_of_data
 )
-SELECT
-    (SELECT max(client_name) FROM {gold}.fact_transaction) AS client_name,
-    category, segment_name, month, years AS years_of_data,
-    round(avg_revenue, 2)   AS avg_monthly_revenue,
-    round(avg_customers, 1) AS avg_monthly_customers,
-    round(avg_revenue / NULLIF(avg(avg_revenue) OVER (PARTITION BY category, segment_name), 0), 3)
-                            AS seasonal_index
-FROM averaged
+SELECT client_name, category, segment_name, month, years_of_data,
+       round(revenue, 2) AS avg_monthly_revenue, round(customers, 1) AS avg_monthly_customers,
+       round(revenue / nullif(avg(revenue) OVER (PARTITION BY category, segment_name), 0), 3) AS seasonal_index
+FROM averages
 ORDER BY category, segment_name, month;
 
 -- Cross-selling (BRD vw_cross_selling): one row per product pair and segment ('All' = every segment), last 3 years.

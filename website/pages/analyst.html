@@ -1,0 +1,75 @@
+<style>
+  .ga p, .ga ul, .ga ol { margin: 0; }
+  .ga { overflow-wrap: anywhere; }
+  .ga .lead { font-size: 17px; }
+  .ga h2:focus, .ga h3:focus { outline: none; }
+  .ga summary:focus-visible, .ga textarea:focus-visible { outline: 3px solid #93C5FD; outline-offset: 2px; }
+  .steps { list-style: none; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(3, 1fr); }
+  .steps li { background: #EFF6FF; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+  .steps .n { color: #8B1A1A; font-weight: 700; font-size: 14px; }
+  .steps strong { color: var(--deep); font-size: 17px; }
+  .examples { list-style: none; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(3, 1fr); }
+  .examples button { width: 100%; height: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid #C9CED6; border-radius: 8px; background: #fff; color: var(--deep); font: inherit; font-size: 15px; font-weight: 600; text-align: left; cursor: pointer; }
+  .examples button:hover { border-color: var(--blue); }
+  .examples button[aria-pressed="true"] { border-color: var(--blue); background: #DBEAFE; }
+  .examples button:focus-visible { outline: 3px solid #93C5FD; outline-offset: 2px; }
+  .ga button:disabled { opacity: 0.55; cursor: not-allowed; }
+  .ga textarea { font: inherit; width: 100%; padding: 12px; border: 1px solid #7C8494; border-radius: 8px; resize: vertical; }
+  .ga textarea[readonly] { background: var(--bg); }
+  .askrow { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+  .btn.ready { box-shadow: 0 0 0 4px #BFDBFE; }
+  .clock { font-size: 32px; font-weight: 700; color: var(--deep); font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .verdict { background: #EFF6FF; border-left: 4px solid var(--blue); border-radius: 0 8px 8px 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
+  .verdict.open { background: #FFFBEB; border-left-color: #B45309; }
+  .action { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 6px 14px; }
+  .action > * { grid-column: 2; }
+  .action .rank { grid-column: 1; grid-row: 1; width: 32px; height: 32px; border-radius: 50%; background: var(--deep); color: #fff; font-weight: 700; display: grid; place-items: center; }
+  .action h3 { align-self: center; }
+  .actions, .findings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+  .figures { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 6px 0; }
+  .figures .kpi { padding: 12px 16px; }
+  .figures .kpi strong { font-size: 23px; line-height: 1.3; }
+  .figures .kpi strong.words { font-size: 15px; }
+  .ga details { border-top: 1px solid var(--line); padding-top: 12px; }
+  .ga summary { cursor: pointer; font-weight: 600; color: var(--deep); min-height: 32px; }
+  .ga details > :not(summary) { margin: 8px 0 4px; }
+  .lookups { padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+  .lookups li:focus { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 4px; }
+  @media (max-width: 760px) {
+    .ga.card { padding: 18px 16px; }
+    .steps { grid-template-columns: 1fr; }
+    .examples { grid-template-columns: 1fr; }
+    .askrow .btn { width: 100%; justify-content: center; }
+    .action > * { grid-column: 1 / -1; }
+    .action h3 { grid-column: 2; }
+  }
+</style>
+<section class="card ga" aria-labelledby="ask-title">
+  <h2 id="ask-title" tabindex="-1">Ask a question</h2>
+  <p>You own a food hub in Cleveland. What do you want to know?</p>
+  <ul class="examples" aria-label="Example questions">
+    <li><button type="button" aria-pressed="false">Where should I grow next, and what is it worth?</button></li>
+    <li><button type="button" aria-pressed="false">Will Chicago and Detroit get me to $10 million in five years?</button></li>
+    <li><button type="button" aria-pressed="false">What else can I sell to my current customers?</button></li>
+  </ul>
+  <form id="ask" style="display: flex; flex-direction: column; gap: 12px">
+    <label for="question" style="font-weight: 600">Or write your own</label>
+    <textarea id="question" rows="2" maxlength="{{MAX_QUESTION}}" required aria-describedby="ask-hint privacy"></textarea>
+    <div class="askrow">
+      <button class="btn" type="submit" id="go">Get my plan</button>
+      <p class="muted" id="ask-hint" role="status">Takes a few minutes.</p>
+    </div>
+    <p class="muted" id="privacy"><strong>Don't type private information.</strong> Questions go to Google Gemini, which may use them to improve its products.</p>
+  </form>
+</section>
+<section id="answer" aria-label="Answer" hidden style="display: flex; flex-direction: column; gap: 16px"></section>
+<section class="card ga" aria-labelledby="how-title">
+  <h2 id="how-title">How it works: four AI agents, three steps</h2>
+  <ol class="steps">
+    <li><span class="n">Step 1</span><strong>Find</strong><span>One analyst checks your local area. Another checks new cities.</span></li>
+    <li><span class="n">Step 2</span><strong>Plan</strong><span>The Strategist ranks what to do first.</span></li>
+    <li><span class="n">Step 3</span><strong>Challenge</strong><span>The Reviewer looks for mistakes and can send the plan back.</span></li>
+  </ol>
+  <p class="muted">Demo business with made-up sales and public market data. Built with LangGraph, LangChain and Google Gemini.</p>
+</section>
+<p id="announce" class="visually-hidden" role="status"></p>

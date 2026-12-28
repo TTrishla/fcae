@@ -2,7 +2,7 @@
 # Bronze, silver and gold run for clients with status: active in config/clients/.
 PY ?= .venv/bin/python
 
-.PHONY: setup data reference reference-market bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-summary superset-radius superset-industry superset-expansion superset-growth superset-check superset-reports superset-embed superset website-setup website website-check site site-preview up down test clean-data
+.PHONY: approval setup data reference reference-market bronze silver gold step1 foodhub semantic-setup semantic superset-setup superset-cube superset-dashboard superset-atlas superset-summary superset-radius superset-industry superset-expansion superset-growth superset-check superset-reports superset-embed superset website-setup website website-check site site-preview up down test clean-data ask hosted lock
 
 SUPERSET_DIR := reporting/superset
 SUPERSET_ENV := set -a && . ./.env && set +a && export SUPERSET_CONFIG_PATH=$$PWD/superset_config.py FLASK_APP=superset
@@ -108,6 +108,18 @@ up:         ## start Cube, Superset and the website, then open http://localhost:
 
 down:       ## stop the website, Superset and Cube
 	@scripts/down.sh
+
+ask:        ## ask the Growth Analyst agent (needs GEMINI_API_KEY): make ask Q="Where should I grow next?"
+	@$(PY) -m ai.growth_analyst "$$Q"
+
+approval:   ## check a strategic approval form and list the settings to change: make approval FILE=~/Downloads/demo_foodhub-decisions.yaml
+	$(PY) -m pipelines.approval "$(FILE)"
+
+hosted:     ## run the hosted Growth Analyst here: http://127.0.0.1:8080 (needs GEMINI_API_KEY; see step-06)
+	$(PY) -m website.hosted
+
+lock:       ## refresh requirements.lock (what the Docker image installs) after changing requirements.txt
+	uv pip compile requirements.txt --universal --quiet --no-annotate --python-version 3.12 --generate-hashes --no-header -o requirements.lock
 
 step1: data bronze
 

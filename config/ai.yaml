@@ -1,0 +1,119 @@
+# AI layer settings. The agents read finished numbers; they never compute one.
+growth_analyst:
+  client: demo_foodhub
+  model: gemini-3.5-flash-lite   # Google Gemini; free tier: quick and rarely overloaded (docs/build/step-05-growth-analyst.md)
+  backup_models: [gemini-3.5-flash, gemini-helium]   # used in turn when a model is overloaded or out of quota
+  effort: medium             # thinking level: minimal | low | medium | high
+  requests_per_minute: 15    # pace shared by all agents; see your own limits in Google AI Studio
+  max_tokens: 16000          # per model reply
+  reply_seconds: 60          # longest wait for one model reply
+  retry_seconds: 3           # pause before trying a reply again in the middle of an agent's work
+  busy_wait_seconds: 15      # pause when every model has failed, before one more round
+  question_minutes: 6        # no new model reply is asked for after this
+  max_turns: 10              # model replies per agent and task, then it stops
+  max_revisions: 1           # times the Reviewer can send the plan back
+  max_rows: 40               # rows per lookup
+  max_question_chars: 500
+  hidden_columns: [client_name, customer_name]   # never sent to the model (customers appear by ID only)
+  money_columns: [revenue, revenue_12m, revenue_3y, potential, potential_at_top_level, arc, revenue_per_unit,
+                  revenue_per_customer, year1_revenue, full_level_revenue, five_year_revenue,
+                  five_year_revenue_full_level, year_revenue_all_cities, running_total, goal_revenue,
+                  your_revenue, gap_a_year, gap_over_years, market_dollars, value_per_tenth_pct,
+                  market_dollars_per_your_dollar, avg_monthly_revenue, year1_b2b, year1_b2c, revenue_per_customer_12m,
+                  ideal_revenue_per_customer_12m, ideal_zip_income, area_zip_income, ideal_zip_home_value,
+                  area_zip_home_value]
+  yes_no:                    # how a yes/no filter reads in "What the agents looked up"
+    is_comparison: cities compared on the same basis
+    is_today: your area today
+    is_recommended: the recommended plan
+    is_target: the target level
+    is_main: the main standard
+    chosen: cities already chosen
+  # The specialists work at the same time, each on its own tables; the Strategist and the Reviewer can read them all.
+  specialists:
+    local:
+      name: Local Growth analyst
+      focus: >-
+        growth inside the area the client already serves: zip codes, products, cross-selling, ideal customers and
+        seasonality
+      tables: [vw_report_takeaway, vw_revenue_per_customer, vw_product_potential, vw_potential_zip, vw_benchmark_level,
+               vw_cross_selling, vw_cross_selling_customer, vw_persona, vw_seasonality]
+    expansion:
+      name: Expansion analyst
+      focus: >-
+        growth beyond today's business: new cities, the five-year goal, partners, competitors, market share and the
+        industry standard
+      tables: [vw_report_takeaway, vw_expansion_city, vw_expansion_path, vw_partner_zip, vw_industry_standard,
+               vw_market_share, vw_competitor_change]
+  # The only tables the agents can read. label = the name visitors see; about = what the agent is told.
+  tables:
+    vw_report_takeaway:
+      label: Report takeaways
+      about: One plain-English headline per report. A good first look at the whole business.
+    vw_revenue_per_customer:
+      label: Revenue per customer
+      about: Per segment, last 12 months. Revenue, buyers and revenue per customer.
+    vw_product_potential:
+      label: Product potential
+      about: >-
+        Extra yearly revenue still to win inside the current operating radius, per segment, product category and
+        benchmark level. Levels are alternatives, not parts of a total: filter to one level (Remarkable is the
+        client's target).
+    vw_potential_zip:
+      label: Zip code potential
+      about: >-
+        Extra yearly revenue still to win per zip code, segment and benchmark level, inside the current radius.
+        Filter to one level (Remarkable is the target). customers = customers in the last 12 months.
+    vw_benchmark_level:
+      label: Benchmark levels
+      about: Penetration (percent of the target market) that each benchmark level stands for, per segment.
+    vw_cross_selling:
+      label: Cross-selling pairs
+      about: >-
+        Per segment, of the customers who buy product_a, the percent who also buy product_b (attach_rate_pct), and how
+        many do not yet (customers_a_not_b).
+    vw_cross_selling_customer:
+      label: Customers to offer a product
+      about: One row per customer and product worth offering, with the reason and whether they still buy.
+    vw_persona:
+      label: Ideal customer profile
+      about: One row per segment, who the best customers are and how they differ from the rest.
+    vw_expansion_city:
+      label: Expansion cities
+      about: >-
+        Candidate new cities at every coverage distance and benchmark level. Filter is_comparison = true to compare
+        cities on the same basis. is_today = true is the client's current area, not a new city. chosen = already picked
+        by the client. five_year_revenue includes the gradual start; five_year_revenue_full_level does not.
+    vw_expansion_path:
+      label: Five-year path
+      about: >-
+        The chosen cities year by year with the running total against the goal. An empty goal_reached_year means the
+        goal is NOT reached within the plan.
+    vw_partner_zip:
+      label: Partner zip codes
+      about: Where to look for strategic and acquisition partners, ranked by priority_rank within each partner_kind.
+    vw_industry_standard:
+      label: Industry standard
+      about: The client's yearly revenue against industry reference figures.
+    vw_market_share:
+      label: Market share
+      about: The client's share of each market it sells into.
+    vw_competitor_change:
+      label: Competitor change
+      about: Number of competitors inside the radius and how it changed.
+    vw_seasonality:
+      label: Seasonality
+      about: Average revenue by calendar month, category and segment. seasonal_index above 1 is busier than average.
+
+# The hosted Growth Analyst (website/hosted.py, docs/build/step-06-hosting.md). The local website does not use this.
+hosting:
+  public_site: https://ttrishla.github.io/fcae/   # where the menu links to the other pages go
+  questions_per_visitor_per_hour: 3
+  # All visitors together. Must fit the model's free requests per day (AI Studio, Rate limits): one question takes
+  # about 10 to 20 requests, so 10 questions need up to 200.
+  questions_per_day: 10
+  day_starts_utc_hour: 8     # midnight Pacific in winter, when Google's daily quota starts again (summer: 7)
+  questions_at_once: 1       # more would share the same free requests per minute
+  # How many proxies the host puts in front of the app. The visitor's address is that many entries from the right of
+  # X-Forwarded-For; anything further left could be made up by the visitor. TRUSTED_PROXIES overrides it.
+  trusted_proxies: 1

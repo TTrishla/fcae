@@ -136,7 +136,7 @@ share AS (SELECT * FROM {gold}.vw_market_share WHERE segment_name = 'b2b' AND is
 pen AS (
     SELECT sum(target_market) FILTER (WHERE segment_name = 'b2b') / nullif(sum(customers) FILTER (WHERE segment_name = 'b2b'), 0) AS b2b,
            sum(target_market) FILTER (WHERE segment_name = 'b2c') / nullif(sum(customers) FILTER (WHERE segment_name = 'b2c'), 0) AS b2c
-    FROM {gold}.vw_market_zip
+    FROM {gold}.gold_fact_zip_penetration
 ),
 goal AS (
     SELECT string_agg(city, ' and ' ORDER BY area_order) AS cities, sum(five_year_revenue) AS total,

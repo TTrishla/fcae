@@ -1,0 +1,90 @@
+# The fictional food hub's world, used by data/synthetic/generator/foodhub.py. Everything is invented except the
+# zip codes and their cities. Changing a value changes the demo data, and with it every figure in the reports.
+
+state: OH
+cities:   # city: its zip codes; customers are spread evenly over the zip codes
+  Elyria: ["44035"]
+  Lorain: ["44052"]
+  Mentor: ["44060"]
+  Cleveland: ["44102", "44103", "44105", "44106", "44109", "44111", "44113", "44114", "44115", "44120", "44135"]
+  Lakewood: ["44107"]
+  Euclid: ["44117"]
+  Cleveland Heights: ["44118"]
+  Beachwood: ["44122"]
+  Lyndhurst: ["44124"]
+  Parma: ["44129", "44134"]
+  Strongsville: ["44136"]
+  Solon: ["44139"]
+  Bay Village: ["44140"]
+  Westlake: ["44145"]
+  Cuyahoga Falls: ["44221"]
+  Hudson: ["44236"]
+  Kent: ["44240"]
+  Medina: ["44256"]
+  Akron: ["44302", "44303", "44310", "44313", "44320"]
+
+# How busy each month is, January to December (local produce peaks in late summer).
+season: [0.6, 0.6, 0.7, 0.8, 0.95, 1.2, 1.4, 1.5, 1.45, 1.3, 0.95, 0.7]
+
+# The business customers, in the order their IDs are given out.
+#   names: patterns to pick from ({last} a surname, {word} a random word, {city} their city)
+#   billed_elsewhere: share that has invoices sent to another address (a head office or school district)
+#   orders_every: days between standing orders, one is picked per customer
+business_customers:
+  - {type: grocer, count: 7, billed_elsewhere: 0.3, orders_every: [7, 14],
+     names: ["{last} Family Market", "{city} Fresh Grocer", "{last}'s Corner Market"]}
+  - {type: restaurant, count: 10, billed_elsewhere: 0, orders_every: [7, 14, 28],
+     names: ["The {word} Table", "{last}'s Kitchen", "{city} Bistro", "Cafe {last}"]}
+  - {type: school, count: 5, billed_elsewhere: 1, orders_every: [14, 28],
+     names: ["{city} Elementary School", "{city} Middle School", "{last} Academy"]}
+  - {type: food bank, count: 3, billed_elsewhere: 0, orders_every: [28, 56],
+     names: ["{city} Community Food Pantry"]}
+households: 120
+
+# How each channel sells. lines = products per order, quantity = units per product (lowest, highest).
+channels:
+  invoicing: {prefix: INV, first_number: 100001, lines: [1, 4], quantity: [2, 12]}
+  online_orders: {prefix: WEB, first_number: 500001, lines: [1, 3], quantity: [1, 3]}
+discount: {share_of_lines: 0.08, rate: 0.05}
+refund_share: 0.02   # of the lines
+
+# in_season: sales follow the season above.
+# The order gives the product IDs (P-001...).
+products:
+  - {name: Heirloom Tomatoes, category: Produce, sub_category: Vegetables, unit: case, price: 38.0, in_season: true}
+  - {name: Sweet Corn, category: Produce, sub_category: Vegetables, unit: case, price: 24.0, in_season: true}
+  - {name: Zucchini, category: Produce, sub_category: Vegetables, unit: case, price: 22.0, in_season: true}
+  - {name: Green Beans, category: Produce, sub_category: Vegetables, unit: case, price: 28.0, in_season: true}
+  - {name: Bell Peppers, category: Produce, sub_category: Vegetables, unit: case, price: 32.0, in_season: true}
+  - {name: Butternut Squash, category: Produce, sub_category: Vegetables, unit: case, price: 26.0, in_season: true}
+  - {name: Russet Potatoes, category: Produce, sub_category: Root Vegetables, unit: 50 lb bag, price: 30.0}
+  - {name: Yellow Onions, category: Produce, sub_category: Root Vegetables, unit: 50 lb bag, price: 27.0}
+  - {name: Carrots, category: Produce, sub_category: Root Vegetables, unit: 25 lb bag, price: 21.0}
+  - {name: Mixed Salad Greens, category: Produce, sub_category: Leafy Greens, unit: case, price: 34.0, in_season: true}
+  - {name: Kale, category: Produce, sub_category: Leafy Greens, unit: case, price: 29.0, in_season: true}
+  - {name: Romaine Lettuce, category: Produce, sub_category: Leafy Greens, unit: case, price: 31.0, in_season: true}
+  - {name: Honeycrisp Apples, category: Produce, sub_category: Fruit, unit: case, price: 42.0, in_season: true}
+  - {name: Strawberries, category: Produce, sub_category: Fruit, unit: flat, price: 36.0, in_season: true}
+  - {name: Blueberries, category: Produce, sub_category: Fruit, unit: flat, price: 48.0, in_season: true}
+  - {name: Peaches, category: Produce, sub_category: Fruit, unit: case, price: 40.0, in_season: true}
+  - {name: Pumpkins, category: Produce, sub_category: Fruit, unit: bin, price: 55.0, in_season: true}
+  - {name: Whole Milk, category: Dairy & Eggs, sub_category: Milk, unit: case, price: 26.0}
+  - {name: Greek Yogurt, category: Dairy & Eggs, sub_category: Yogurt, unit: case, price: 33.0}
+  - {name: Cheddar Cheese, category: Dairy & Eggs, sub_category: Cheese, unit: 5 lb block, price: 29.0}
+  - {name: Free-Range Eggs, category: Dairy & Eggs, sub_category: Eggs, unit: 15 dozen, price: 45.0}
+  - {name: Butter, category: Dairy & Eggs, sub_category: Butter, unit: case, price: 52.0}
+  - {name: Ground Beef, category: Meat & Poultry, sub_category: Beef, unit: 10 lb, price: 58.0}
+  - {name: Whole Chickens, category: Meat & Poultry, sub_category: Poultry, unit: case, price: 64.0}
+  - {name: Pork Chops, category: Meat & Poultry, sub_category: Pork, unit: 10 lb, price: 54.0}
+  - {name: Breakfast Sausage, category: Meat & Poultry, sub_category: Pork, unit: 10 lb, price: 47.0}
+  - {name: Sourdough Bread, category: Bakery, sub_category: Bread, unit: dozen, price: 36.0}
+  - {name: Whole Wheat Rolls, category: Bakery, sub_category: Bread, unit: 4 dozen, price: 28.0}
+  - {name: Apple Cider Donuts, category: Bakery, sub_category: Pastry, unit: dozen, price: 18.0, in_season: true}
+  - {name: Maple Syrup, category: Pantry, sub_category: Sweeteners, unit: case, price: 72.0}
+  - {name: Local Honey, category: Pantry, sub_category: Sweeteners, unit: case, price: 66.0}
+  - {name: Dry Black Beans, category: Pantry, sub_category: Dry Goods, unit: 25 lb bag, price: 39.0}
+  - {name: Rolled Oats, category: Pantry, sub_category: Dry Goods, unit: 25 lb bag, price: 33.0}
+  - {name: Tomato Sauce, category: Pantry, sub_category: Canned Goods, unit: case, price: 31.0}
+  - {name: Vegetable Soup, category: Prepared Foods, sub_category: Soups, unit: case, price: 44.0}
+  - {name: Farm Box Small, category: Prepared Foods, sub_category: Produce Boxes, unit: box, price: 29.0, in_season: true}
+  - {name: Farm Box Large, category: Prepared Foods, sub_category: Produce Boxes, unit: box, price: 49.0, in_season: true}

@@ -239,9 +239,9 @@ Rows kept out of silver, and which check rejected them.
 
 ## Customer Atlas views (`gold_fcae_foodhub`)
 
-### `vw_arc_cd`
+### `gold_fact_arc_cd`
 
-ARC and CD, the one source: one row per segment (of the sale) and product category for the whole client (all locations together), last 12 months. The unit follows the segment's `value_basis`: customer, transaction (invoice) or project (a line without a project ID counts its invoice). `arc` = revenue / units with the product; `cd_pct` = units with it / all units in the segment × 100; `revenue_per_unit` = ARC × CD / 100. segment_key 0 `All segments` = every sale on the customer basis.
+Gold fact table (stored as a table; every downstream view reads it). ARC and CD, the one source: one row per segment (of the sale) and product category for the whole client (all locations together), last 12 months. The unit follows the segment's `value_basis`: customer, transaction (invoice) or project (a line without a project ID counts its invoice). `arc` = revenue / units with the product; `cd_pct` = units with it / all units in the segment × 100; `revenue_per_unit` = ARC × CD / 100. segment_key 0 `All segments` = every sale on the customer basis.
 
 | Column | Type |
 | --- | --- |
@@ -251,6 +251,7 @@ ARC and CD, the one source: one row per segment (of the sale) and product catego
 | `segment_description` | VARCHAR |
 | `value_basis` | VARCHAR |
 | `unit` | VARCHAR |
+| `product_key` | INTEGER |
 | `category` | VARCHAR |
 | `revenue` | DECIMAL(38,2) |
 | `units` | BIGINT |
@@ -263,7 +264,7 @@ ARC and CD, the one source: one row per segment (of the sale) and product catego
 
 ### `vw_current_region_arc_cd`
 
-The Customer Atlas product view: ARC and CD per product category for the whole client and every segment (customer basis), last 12 months. Read from `vw_arc_cd` (segment_key 0).
+The Customer Atlas product view: ARC and CD per product category for the whole client and every segment (customer basis), last 12 months. Read from `gold_fact_arc_cd` (segment_key 0).
 
 | Column | Type |
 | --- | --- |
@@ -305,7 +306,9 @@ Per customer per year: purchase dates, active months, purchase_pattern (One-time
 | `customer_id` | VARCHAR |
 | `customer_name` | VARCHAR |
 | `segment_name` | VARCHAR |
-| `year` | BIGINT |
+| `client_location` | VARCHAR |
+| `analysis_year` | INTEGER |
+| `analysis_year_label` | VARCHAR |
 | `purchase_dates` | BIGINT |
 | `active_months` | BIGINT |
 | `avg_days_between` | DOUBLE |
@@ -357,6 +360,7 @@ The customer list behind cross-selling: each customer and a product they do not 
 | `customer_type` | VARCHAR |
 | `customer_status` | VARCHAR |
 | `referral_tag` | VARCHAR |
+| `last_12_months` | VARCHAR |
 | `product_to_offer` | VARCHAR |
 | `because_they_buy` | VARCHAR |
 | `attach_rate_pct` | DOUBLE |
@@ -375,6 +379,7 @@ Who counts as a potential customer, per segment (client config `market.target_ma
 | --- | --- |
 | `client_name` | VARCHAR |
 | `attribute_key` | INTEGER |
+| `segment_key` | INTEGER |
 | `segment_name` | VARCHAR |
 | `attribute_type` | VARCHAR |
 | `source` | VARCHAR |
@@ -507,27 +512,29 @@ The benchmark levels and percentiles from the client config (level_order 1 = hig
 
 ### `vw_revenue_per_customer`
 
-Per segment (of each sale), whole client: revenue and buyers in the last 12 months, and the value of one new customer: `revenue_per_customer` = sum over products of ARC × CD (`vw_arc_cd.revenue_per_unit`) on the segment's value basis.
+Per segment (of each sale), whole client: revenue and buyers (in the segment's unit: customers, invoices or projects) in the last 12 months, and the value of one new customer: `revenue_per_customer` = sum over products of ARC × CD (`gold_fact_arc_cd.revenue_per_unit`) on the segment's value basis.
 
 | Column | Type |
 | --- | --- |
 | `client_name` | VARCHAR |
+| `segment_key` | INTEGER |
 | `segment_name` | VARCHAR |
 | `value_basis` | VARCHAR |
 | `revenue_12m` | DECIMAL(38,2) |
 | `buyers_12m` | BIGINT |
 | `revenue_per_customer` | DOUBLE |
 
-### `vw_market_zip`
+### `gold_fact_zip_penetration`
 
-One row per zip code of the client's market area (inside any location's radius, each zip code once) and segment: target market, customers (all years, by the segment of each sale: a customer buying in two segments counts in both), revenue (last 12 months). `client_location` = the zip code's nearest location, with its distance and distance band; `locations_in_reach` = how many locations' radii include it. Segments without a target market get 0.
+Gold fact table, zip code penetration (stored as a table; penetration, benchmark, potential, expansion and the story read it). One row per zip code of the client's market area (inside any location's radius, each zip code once) and segment: target market, customers (last `penetration_months`, by the segment of each sale: a customer buying in two segments counts in both), revenue (last 12 months). Customers are counted in the segment's value basis, the same unit as ARC: customers, invoices (transaction basis) or projects. `client_location` = the zip code's nearest location, with its distance and distance band; `locations_in_reach` = how many locations' radii include it. Segments without a target market get 0.
 
 | Column | Type |
 | --- | --- |
 | `client_name` | VARCHAR |
+| `zip_code` | VARCHAR |
+| `segment_key` | INTEGER |
 | `client_location_key` | INTEGER |
 | `client_location` | VARCHAR |
-| `zip_code` | VARCHAR |
 | `city` | VARCHAR |
 | `state` | VARCHAR |
 | `zip_label` | VARCHAR |
@@ -549,9 +556,10 @@ Penetration % per zip code and segment, and how the benchmark uses it (`zip_grou
 | Column | Type |
 | --- | --- |
 | `client_name` | VARCHAR |
+| `zip_code` | VARCHAR |
+| `segment_key` | INTEGER |
 | `client_location_key` | INTEGER |
 | `client_location` | VARCHAR |
-| `zip_code` | VARCHAR |
 | `city` | VARCHAR |
 | `state` | VARCHAR |
 | `zip_label` | VARCHAR |
@@ -576,6 +584,7 @@ The benchmark per segment for the whole client: penetration at each level's perc
 | Column | Type |
 | --- | --- |
 | `client_name` | VARCHAR |
+| `segment_key` | INTEGER |
 | `segment_name` | VARCHAR |
 | `level_order` | INTEGER |
 | `level` | VARCHAR |
@@ -590,9 +599,10 @@ The benchmark per segment for the whole client: penetration at each level's perc
 | Column | Type |
 | --- | --- |
 | `client_name` | VARCHAR |
+| `zip_code` | VARCHAR |
+| `segment_key` | INTEGER |
 | `client_location_key` | INTEGER |
 | `client_location` | VARCHAR |
-| `zip_code` | VARCHAR |
 | `city` | VARCHAR |
 | `state` | VARCHAR |
 | `zip_label` | VARCHAR |
@@ -620,6 +630,7 @@ Penetration by distance band (customers ÷ target market over all zip codes in t
 | `client_name` | VARCHAR |
 | `client_location_key` | INTEGER |
 | `client_location` | VARCHAR |
+| `segment_key` | INTEGER |
 | `segment_name` | VARCHAR |
 | `band_order` | INTEGER |
 | `band_label` | VARCHAR |
@@ -644,6 +655,7 @@ Potential a year per zip code, segment and level: level penetration % × target 
 | `state` | VARCHAR |
 | `distance_miles` | DOUBLE |
 | `band_label` | VARCHAR |
+| `segment_key` | INTEGER |
 | `segment_name` | VARCHAR |
 | `target_market` | HUGEINT |
 | `customers` | BIGINT |
@@ -659,7 +671,7 @@ Potential a year per zip code, segment and level: level penetration % × target 
 
 ### `vw_product_potential_zip`
 
-Potential a year per zip code, segment, product category and level: level penetration % × target market × ARC × CD (`revenue_per_unit`, from `vw_arc_cd`) − the product's revenue earned there in the last 12 months, never below 0.
+Potential a year per zip code, segment, product category and level: level penetration % × target market × ARC × CD (`revenue_per_unit`, from `gold_fact_arc_cd`) − the product's revenue earned there in the last 12 months, never below 0.
 
 | Column | Type |
 | --- | --- |
@@ -672,9 +684,11 @@ Potential a year per zip code, segment, product category and level: level penetr
 | `state` | VARCHAR |
 | `distance_miles` | DOUBLE |
 | `band_label` | VARCHAR |
+| `segment_key` | INTEGER |
 | `segment_name` | VARCHAR |
 | `value_basis` | VARCHAR |
 | `unit` | VARCHAR |
+| `product_key` | INTEGER |
 | `category` | VARCHAR |
 | `target_market` | HUGEINT |
 | `customers` | BIGINT |
@@ -697,9 +711,11 @@ Potential a year per zip code, segment, product category and level: level penetr
 | Column | Type |
 | --- | --- |
 | `client_name` | VARCHAR |
+| `segment_key` | INTEGER |
 | `segment_name` | VARCHAR |
 | `value_basis` | VARCHAR |
 | `unit` | VARCHAR |
+| `product_key` | INTEGER |
 | `category` | VARCHAR |
 | `level_order` | INTEGER |
 | `level` | VARCHAR |
@@ -723,6 +739,7 @@ Each candidate city at each coverage, segment and level, with the client's bench
 | `is_today` | BOOLEAN |
 | `miles` | DOUBLE |
 | `coverage` | VARCHAR |
+| `segment_key` | INTEGER |
 | `segment_name` | VARCHAR |
 | `value_basis` | VARCHAR |
 | `level_order` | INTEGER |
@@ -828,6 +845,7 @@ The market in dollars a year (B2B: wholesaler sales in the metro area; B2C: hous
 | `is_main` | BOOLEAN |
 | `your_revenue` | DECIMAL(38,2) |
 | `share_pct` | DOUBLE |
+| `market_dollars_per_your_dollar` | DOUBLE |
 | `value_per_tenth_pct` | DOUBLE |
 
 ### `vw_share_scenario`
@@ -864,8 +882,11 @@ Each candidate city (and today's area, for comparison) at each coverage and leve
 | `b2c_customers_needed` | DOUBLE |
 | `year1_b2b` | DOUBLE |
 | `year1_b2c` | DOUBLE |
+| `full_level_revenue` | DOUBLE |
+| `ramp_start_pct` | DOUBLE |
 | `year1_revenue` | DOUBLE |
 | `five_year_revenue` | DOUBLE |
+| `five_year_revenue_full_level` | DOUBLE |
 | `is_comparison` | BOOLEAN |
 | `is_recommended` | BOOLEAN |
 
@@ -880,6 +901,7 @@ The chosen cities at the recommended coverage and level, year by year: revenue, 
 | `area_order` | INTEGER |
 | `plan_year` | INTEGER |
 | `year_label` | VARCHAR |
+| `ramp_pct` | DOUBLE |
 | `revenue` | DOUBLE |
 | `year_revenue_all_cities` | DOUBLE |
 | `running_total` | DOUBLE |

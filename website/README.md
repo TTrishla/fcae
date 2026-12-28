@@ -59,6 +59,7 @@ In order (Back / Next on each page follow it):
 | `/industry/penetration` | Penetration by zip code, benchmark levels, distance bands, potential | dashboard `industry-penetration` |
 | `/expansion` | Expansion Blueprint: goal and candidate cities | dashboard `expansion-goal` (`make superset-expansion`) |
 | `/expansion/path` | 5-year path: per-city coverage × level heatmaps, year by year, what it takes | dashboard `expansion-path` |
+| `/analyst` | Growth Analyst: ask a question, get a ranked plan with the figure behind each step (local site only; needs a Gemini API key, see the main README) | `ai/growth_analyst/`, `website/pages/analyst.html` |
 
 The upload check reads the file in DuckDB, returns the summary and deletes the file: nothing is stored.
 Its columns and size limit are in `config/pipeline.yaml` (`upload_check`). The Data Foundation numbers

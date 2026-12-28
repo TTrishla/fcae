@@ -1,32 +1,32 @@
-"""Silver -> gold star schema for one client.
+"""Silver -> gold: the star schema, then every view the reports, the semantic model and the agents read.
 
-Tables: fact_transaction, dim_customer, dim_customer_segment, dim_location,
-dim_product_services (category only), dim_client_location, dim_date. For clients with a market section:
-the market tables and the Industry Analysis / Expansion Blueprint views (public reference data).
+SQL files in sql/gold run in order: star schema, Customer Atlas, geography, data foundation and, for a client with a
+market section, Industry Analysis, Expansion Blueprint and the Home story. The result is exported as Parquet (Cube)
+and JSON (website).
+
 Usage: python -m pipelines.gold.build [--client CLIENT_ID]
 """
 from __future__ import annotations
 
-import argparse
 import json
 from typing import Any
 
-from pipelines.common.config import (Settings, active_clients, client_segments, gold_export_dir, load_settings,
-                                     operating_radius, schema, home_story_file, website_export_file)
-from pipelines.common.warehouse import RunLogEntry, connect, log_run, new_run_id, now, q, render_sql, run_sql_script
+from pipelines.common.config import (Settings, active_clients, client_segments, gold_export_dir, home_story_file,
+                                     load_settings, operating_radius, schema, website_export_file)
+from pipelines.common.warehouse import (StepResult, connect, exit_if_failed, layer_table, logged_step, new_run_id, q,
+                                        requested_client, run_sql_file)
 from pipelines.reference.market import ensure_market_data, figures
 from pipelines.reference.zip_centroids import ensure_zip_centroids
-from pipelines.silver.build import bronze_table, silver_table, sql_str
+from pipelines.silver.build import silver_table, sql_str
 
-PIPELINE = "gold_build"
-ATLAS_VIEWS = ["vw_arc_cd", "vw_current_region_arc_cd", "vw_customer_new_vs_repeat", "vw_customer_purchase_frequency",
+ATLAS_VIEWS = ["gold_fact_arc_cd", "vw_current_region_arc_cd", "vw_customer_new_vs_repeat", "vw_customer_purchase_frequency",
                "vw_customer_year_revenue", "vw_seasonality", "vw_cross_selling", "vw_cross_selling_customer"]
 GEOGRAPHY_VIEWS = ["vw_customer_distance", "vw_distance_bands", "vw_customer_distance_band", "vw_customer_geography",
                    "vw_operating_radius"]
 MARKET_TABLES = ["vw_operating_radius_setting", "dim_target_market_attribute", "fact_market_area_zip",
                  "fact_household_income", "fact_target_market_count", "fact_competitor_count", "ref_industry_figure",
                  "ref_household_spending", "dim_partner_type", "fact_partner_count", "fact_zip_profile"]
-MARKET_VIEWS = ["vw_benchmark_level_setting", "vw_revenue_per_customer", "vw_market_zip", "vw_penetration_zip",
+MARKET_VIEWS = ["vw_benchmark_level_setting", "vw_revenue_per_customer", "gold_fact_zip_penetration", "vw_penetration_zip",
                 "vw_benchmark_level", "vw_penetration_zip_level", "vw_penetration_band", "vw_potential_zip",
                 "vw_product_potential_zip", "vw_product_potential", "vw_competitor_trend", "vw_competitor_change",
                 "vw_competitor_zip", "vw_competitor_type", "vw_industry_standard", "vw_market_share",
@@ -159,12 +159,17 @@ def market_names(client: dict[str, Any]) -> list[str]:
 
 
 def check_reconciles(con: Any, client: dict[str, Any]) -> None:
-    gold = q(schema(client, "gold"))
-    silver_rows, silver_sum = con.execute(f"SELECT count(*), sum(revenue) FROM {silver_table(client)}").fetchone()
-    fact_rows, fact_sum = con.execute(f"SELECT count(*), sum(amount) FROM {gold}.fact_transaction").fetchone()
-    if (silver_rows, silver_sum) != (fact_rows, fact_sum):
-        raise ValueError(f"gold does not reconcile to silver: silver {silver_rows} rows / {silver_sum}, "
-                         f"fact {fact_rows} rows / {fact_sum}")
+    """No line and no cent may be lost or doubled between silver and the fact table."""
+    totals = [con.execute(f"SELECT count(*), sum({money}) FROM {table}").fetchone()
+              for table, money in ((silver_table(client), "revenue"),
+                                   (f"{q(schema(client, 'gold'))}.fact_transaction", "amount"))]
+    if totals[0] != totals[1]:
+        raise ValueError("gold does not match silver (lines, revenue): silver {}, gold {}".format(*totals))
+
+
+def object_names(client: dict[str, Any]) -> list[str]:
+    """Every gold table and view the client gets for its reports."""
+    return GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS + COVERAGE_VIEWS + market_names(client)
 
 
 def export_parquet(con: Any, settings: Settings, client: dict[str, Any]) -> None:
@@ -172,9 +177,13 @@ def export_parquet(con: Any, settings: Settings, client: dict[str, Any]) -> None
     out = gold_export_dir(settings, client)
     out.mkdir(parents=True, exist_ok=True)
     gold = q(schema(client, "gold"))
-    for name in GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS + COVERAGE_VIEWS + market_names(client):
+    names = object_names(client)
+    for name in names:
         target = str(out / f"{name}.parquet").replace("'", "''")
         con.execute(f"COPY (SELECT * FROM {gold}.{q(name)}) TO '{target}' (FORMAT parquet)")
+    for old in out.glob("*.parquet"):  # a table or view renamed or removed: Cube must not read its old file
+        if old.stem not in names:
+            old.unlink()
 
 
 def export_website_json(con: Any, settings: Settings, client: dict[str, Any]) -> None:
@@ -202,74 +211,55 @@ def export_website_json(con: Any, settings: Settings, client: dict[str, Any]) ->
     con.execute(f"COPY (SELECT * FROM {gold}.vw_sample_upload) TO '{sample}' (HEADER, DELIMITER ',')")
 
 
-def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tuple[RunLogEntry, dict[str, int]]:
-    name = client["display_name"]
-    gold = q(schema(client, "gold"))
-    started = now()
-    with connect(settings, client) as con:
-        in_tx, rows_in = False, 0
-        try:
-            rows_in = con.execute(f"SELECT count(*) FROM {silver_table(client)}").fetchone()[0]
-            con.execute("BEGIN TRANSACTION")
-            in_tx = True
-            run_sql_script(con, render_sql(settings, "gold/star_schema.sql", silver_table=silver_table(client),
-                                           gold=gold, client_name=name.replace("'", "''"),
-                                           region=client.get("region", "").replace("'", "''"),
-                                           client_locations_values=client_locations_values(settings, client),
-                                           segments_values=segments_values(client)))
-            check_reconciles(con, client)
-            run_sql_script(con, render_sql(settings, "gold/atlas_views.sql", gold=gold,
-                                           frequent_months=str(int(client["atlas"]["frequent_months"]))))
-            run_sql_script(con, render_sql(settings, "gold/geography_views.sql", gold=gold,
-                                           **distance_band_params(client)))
-            run_sql_script(con, render_sql(settings, "gold/foundation_views.sql", gold=gold,
-                                           ops=q(schema(client, "ops")), bronze_table=bronze_table(client),
-                                           silver_table=silver_table(client)))
-            if client.get("market"):
-                params = {"gold": gold, **market_params(settings, client)}
-                run_sql_script(con, render_sql(settings, "gold/market_tables.sql", **params))
-                run_sql_script(con, render_sql(settings, "gold/market_views.sql", **params))
-                run_sql_script(con, render_sql(settings, "gold/story_views.sql", gold=gold))
-            counts = {t: con.execute(f"SELECT count(*) FROM {gold}.{q(t)}").fetchone()[0]
-                      for t in GOLD_TABLES + ATLAS_VIEWS + GEOGRAPHY_VIEWS + COVERAGE_VIEWS + market_names(client)}
-            entry = RunLogEntry(PIPELINE, name, "silver", client["silver"]["table"], "success", rows_in,
-                                counts["fact_transaction"])
-            log_run(con, client, run_id, entry, started, now())
-            con.execute("COMMIT")
-            in_tx = False
-            export_parquet(con, settings, client)
-            export_website_json(con, settings, client)
-            return entry, counts
-        except Exception as exc:  # noqa: BLE001
-            if in_tx:
-                con.execute("ROLLBACK")
-            entry = RunLogEntry(PIPELINE, name, "silver", client["silver"]["table"], "failed", rows_in, 0,
-                                f"{type(exc).__name__}: {exc}")
-            log_run(con, client, run_id, entry, started, now())
-            return entry, {}
+def sql_steps(settings: Settings, client: dict[str, Any]) -> list[tuple[str, dict[str, str]]]:
+    """The SQL files to run, in order, with the client's values for their placeholders."""
+    text = {"client_name": client["display_name"], "region": client.get("region", "")}
+    steps = [
+        ("gold/star_schema.sql", {
+            **{name: value.replace("'", "''") for name, value in text.items()}, "silver_table": silver_table(client),
+            "client_locations_values": client_locations_values(settings, client),
+            "segments_values": segments_values(client)}),
+        ("gold/atlas_views.sql", {"frequent_months": str(int(client["atlas"]["frequent_months"]))}),
+        ("gold/geography_views.sql", distance_band_params(client)),
+        ("gold/foundation_views.sql", {"ops": q(schema(client, "ops")), "silver_table": silver_table(client),
+                                       "bronze_table": layer_table(client, "bronze")}),
+    ]
+    if client.get("market"):
+        market = market_params(settings, client)
+        steps += [("gold/market_tables.sql", market), ("gold/market_views.sql", market), ("gold/story_views.sql", {})]
+    return steps
 
 
-def run(settings: Settings, only_client: str | None = None) -> tuple[str, list[tuple[RunLogEntry, dict[str, int]]]]:
+def build_client(settings: Settings, client: dict[str, Any], run_id: str) -> tuple[StepResult, dict[str, int]]:
+    """Build and export one client's gold layer. Returns the logged step and the rows in each table and view."""
+    gold, rows = q(schema(client, "gold")), {}
+    with connect(settings, client) as con, logged_step(con, client, run_id, StepResult(
+            "gold_build", client["display_name"], "silver", client["silver"]["table"])) as step:
+        step.rows_in = con.execute(f"SELECT count(*) FROM {silver_table(client)}").fetchone()[0]
+        for file, params in sql_steps(settings, client):
+            run_sql_file(con, settings, file, gold=gold, **params)
+        check_reconciles(con, client)
+        rows = {name: con.execute(f"SELECT count(*) FROM {gold}.{q(name)}").fetchone()[0]
+                for name in object_names(client)}
+        step.rows_loaded = rows["fact_transaction"]
+        export_parquet(con, settings, client)
+        export_website_json(con, settings, client)
+    return step, rows if step.status == "success" else {}
+
+
+def run(settings: Settings, only_client: str | None = None) -> tuple[str, list[tuple[StepResult, dict[str, int]]]]:
     run_id = new_run_id()
-    return run_id, [build_client(settings, c, run_id) for c in active_clients(settings, only_client)]
+    return run_id, [build_client(settings, client, run_id) for client in active_clients(settings, only_client)]
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client")
-    args = parser.parse_args()
-    run_id, results = run(load_settings(), args.client)
+    run_id, built = run(load_settings(), requested_client(__doc__))
     print(f"gold run {run_id}")
-    failed = False
-    for entry, counts in results:
-        print(f"  {entry.status:8} {entry.client_name}")
-        for table, n in counts.items():
-            print(f"    {table:22} {n:6}")
-        if entry.status == "failed":
-            print(f"  FAILED: {entry.error}")
-            failed = True
-    if failed:
-        raise SystemExit(1)
+    for step, rows in built:
+        print(f"  {step.status:8} {step.client_name}")
+        for name, count in rows.items():
+            print(f"    {name:34} {count:6}")
+    exit_if_failed(step for step, _ in built)
 
 
 if __name__ == "__main__":

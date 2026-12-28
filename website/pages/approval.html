@@ -1,0 +1,38 @@
+<style>
+  .saf p, .saf ul { margin: 0; }
+  .saf .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .saf .state { font-size: 14px; font-weight: 600; color: #166534; white-space: nowrap; }
+  .saf .state.changed { color: #B45309; }
+  .saf input:not([type=checkbox]), .saf select, .saf textarea { font: inherit; padding: 10px 12px; border: 1px solid #7C8494; border-radius: 8px; max-width: 100%; }
+  .saf :is(input, select, textarea):focus-visible { outline: 3px solid #93C5FD; outline-offset: 2px; }
+  .saf .why { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+  .saf .why[hidden] { display: none; }
+  .cities { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .cities label { display: flex; align-items: center; gap: 10px; border: 1px solid #C9CED6; border-radius: 8px; padding: 10px 12px; cursor: pointer; }
+  .cities label:has(:checked) { background: #EFF6FF; border-color: var(--blue); }
+  .cities strong { display: block; color: var(--deep); }
+  .sign { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .sign label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+  .saf pre { background: var(--bg); padding: 14px; border-radius: 8px; overflow-x: auto; font-size: 13px; margin: 0; }
+</style>
+<form id="saf" class="saf" style="display: flex; flex-direction: column; gap: 16px" novalidate>
+  <section class="card"><p>Keep what you agree with. Change what you don't, and say why.</p></section>
+  <div id="decisions" style="display: flex; flex-direction: column; gap: 16px"></div>
+  <section class="card">
+    <h2>Approve</h2>
+    <div class="sign">
+      <label>Your name<input id="by" autocomplete="name" maxlength="80" required></label>
+      <label>Anything else we should know? (optional)<input id="note" maxlength="300"></label>
+    </div>
+    <p id="problem" role="alert" style="color: #B42318; font-weight: 600"></p>
+    <div><button class="btn" type="submit">Approve and download</button></div>
+    <p class="muted">The form stays in your browser. Nothing is sent or stored.</p>
+  </section>
+</form>
+<section class="card saf" id="done" hidden>
+  <h2 tabindex="-1">Approved</h2>
+  <p id="done-text"></p>
+  <p>Send the downloaded file to your FCAE team. They use it to build your final report.</p>
+  <details><summary>See the file</summary><pre id="file"></pre></details>
+</section>
+<script type="application/json" id="saf-data">{{APPROVAL}}</script>

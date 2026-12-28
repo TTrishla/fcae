@@ -168,7 +168,7 @@ def test_book_a_call_section_only_on_check(monkeypatch, url: str, shown: bool) -
     settings = dataclasses.replace(server.load_settings(), contact={"booking_url": url})
     monkeypatch.setattr(server, "load_settings", lambda: settings)
     for path in server.PAGES:
-        for static in (False, True):
+        for static in ((False, True) if path in server.PUBLIC_PAGES else (False,)):
             page = server.render_page(path, base="/fcae/" if static else "/", static=static)
             assert "{{BOOK_CALL" not in page and "{{BOOK" not in page
             expected = shown and path == "/check"  # the section on Check your data (the story has its own button)

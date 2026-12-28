@@ -293,11 +293,10 @@ def test_product_and_segment_cubes_match_gold(cube, db) -> None:
     arc = cube({"measures": ["arc_cd.arc", "arc_cd.cd_pct", "arc_cd.revenue_per_unit"],
                 "dimensions": ["arc_cd.segment_name", "arc_cd.category"]})
     expected = {(seg, cat): (a, c, u) for seg, cat, a, c, u in db(
-        f"SELECT segment_name, category, arc, cd_pct, revenue_per_unit FROM {G}.vw_arc_cd")}
+        f"SELECT segment_name, category, arc, cd_pct, revenue_per_unit FROM {G}.gold_fact_arc_cd")}
     assert {(r["segment_name"], r["category"]): (pytest.approx(float(r["arc"])), pytest.approx(float(r["cd_pct"])),
             pytest.approx(float(r["revenue_per_unit"]))) for r in arc} == expected
-    value = cube({"measures": ["arc_cd.revenue_per_unit"], "dimensions": ["arc_cd.segment_name"],
-                  "filters": [{"member": "arc_cd.segment_name", "operator": "notEquals", "values": ["All segments"]}]})
+    value = cube({"measures": ["arc_cd.revenue_per_unit"], "dimensions": ["arc_cd.segment_name"]})
     expected = dict(db(f"SELECT segment_name, revenue_per_customer FROM {G}.vw_revenue_per_customer"))
     assert {r["segment_name"]: pytest.approx(float(r["revenue_per_unit"])) for r in value} == expected
     coverage = cube({"measures": ["data_coverage.months_of_data"], "dimensions": ["data_coverage.data_flag"]})

@@ -1,7 +1,7 @@
-"""Load pipeline and client configs. All paths come from config/pipeline.yaml."""
+"""Settings (config/pipeline.yaml) and client configs (config/clients/*.yaml), plus the locations derived from them."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -9,10 +9,12 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_CONFIG = REPO_ROOT / "config" / "pipeline.yaml"
+Section = dict[str, Any]
 
 
 @dataclass(frozen=True)
 class Settings:
+    """Folders are absolute. The dict fields are pipeline.yaml sections of the same name, empty when missing."""
     repo_root: Path
     raw_root: Path
     warehouse_dir: Path
@@ -20,59 +22,43 @@ class Settings:
     exports_dir: Path
     clients_dir: Path
     sql_dir: Path
-    reference: dict[str, Any]
-    upload_check: dict[str, Any]
-    static_site: dict[str, Any]
-    contact: dict[str, Any]
+    reference: Section = field(default_factory=dict)
+    upload_check: Section = field(default_factory=dict)
+    static_site: Section = field(default_factory=dict)
+    contact: Section = field(default_factory=dict)
 
 
-def _resolve(root: Path, value: str) -> Path:
-    path = Path(value)
-    return path if path.is_absolute() else root / path
+def load_settings(config_path: Path = PIPELINE_CONFIG, **folders: Path | None) -> Settings:
+    """Settings from a pipeline.yaml. A folder given by name (raw_root=...) replaces the configured one, so tests and
+    trial runs can write somewhere else."""
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    configured = config.pop("paths")
+    if unknown := set(folders) - set(configured):
+        raise TypeError(f"load_settings: no such folder in {config_path.name}: {sorted(unknown)}")
+    chosen = configured | {name: folder for name, folder in folders.items() if folder is not None}
+    # joining an absolute path to REPO_ROOT gives that absolute path
+    return Settings(repo_root=REPO_ROOT, **{name: REPO_ROOT / folder for name, folder in chosen.items()}, **config)
 
 
-def load_settings(
-    config_path: Path = PIPELINE_CONFIG,
-    raw_root: Path | None = None,
-    warehouse_dir: Path | None = None,
-    exports_dir: Path | None = None,
-) -> Settings:
-    """Read pipeline.yaml. raw_root / warehouse_dir overrides are used by tests."""
-    cfg = yaml.safe_load(config_path.read_text())
-    paths = cfg["paths"]
-    return Settings(
-        repo_root=REPO_ROOT,
-        raw_root=raw_root or _resolve(REPO_ROOT, paths["raw_root"]),
-        warehouse_dir=warehouse_dir or _resolve(REPO_ROOT, paths["warehouse_dir"]),
-        reference_dir=_resolve(REPO_ROOT, paths["reference_dir"]),
-        exports_dir=exports_dir or _resolve(REPO_ROOT, paths["exports_dir"]),
-        clients_dir=_resolve(REPO_ROOT, paths["clients_dir"]),
-        sql_dir=_resolve(REPO_ROOT, paths["sql_dir"]),
-        reference=cfg.get("reference", {}),
-        upload_check=cfg.get("upload_check", {}),
-        static_site=cfg.get("static_site", {}),
-        contact=cfg.get("contact", {}),
-    )
+def load_clients(settings: Settings) -> list[Section]:
+    """All client configs, active or parked, in client_id order."""
+    configs = (yaml.safe_load(f.read_text(encoding="utf-8")) for f in settings.clients_dir.glob("*.yaml"))
+    return sorted(configs, key=lambda config: config["client_id"])
 
 
-def load_clients(settings: Settings) -> list[dict[str, Any]]:
-    """Every client config in clients_dir, sorted by client_id."""
-    clients = [yaml.safe_load(p.read_text()) for p in sorted(settings.clients_dir.glob("*.yaml"))]
-    return sorted(clients, key=lambda c: c["client_id"])
+def active_clients(settings: Settings, only: str | None = None) -> list[Section]:
+    """The clients the pipeline builds (status: active), or just the one named. Parked clients stop at raw files."""
+    building = [client for client in load_clients(settings) if client.get("status") == "active"]
+    return building if only is None else [client for client in building if client["client_id"] == only]
 
 
-def active_clients(settings: Settings, only: str | None = None) -> list[dict[str, Any]]:
-    """Clients with status: active (parked clients stop at raw)."""
-    return [c for c in load_clients(settings)
-            if c.get("status") == "active" and (only is None or c["client_id"] == only)]
-
-
-def client_database(settings: Settings, client: dict[str, Any]) -> Path:
-    return settings.warehouse_dir / f"{client['warehouse']['database']}.duckdb"
-
-
-def schema(client: dict[str, Any], layer: str) -> str:
+def schema(client: Section, layer: str) -> str:
     return client["warehouse"]["schemas"][layer]
+
+
+def client_database(settings: Settings, client: Section) -> Path:
+    """Each client has a database file of its own."""
+    return settings.warehouse_dir / (client["warehouse"]["database"] + ".duckdb")
 
 
 def gold_export_dir(settings: Settings, client: dict[str, Any]) -> Path:

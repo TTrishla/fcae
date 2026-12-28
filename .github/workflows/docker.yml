@@ -1,0 +1,30 @@
+# Builds the hosted Growth Analyst image and checks that it starts. It deploys nothing and calls no paid API:
+# the key below is not a real one.
+name: Hosted analyst image
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [Dockerfile, .dockerignore, requirements.lock, website/hosted.py, .github/workflows/docker.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t analyst .
+      - name: No secrets or raw data inside, not root
+        run: |
+          test "$(docker run --rm analyst id -u)" = 1000
+          test -z "$(docker run --rm analyst find /app -name '.env*' -o -name '*.csv' -o -name .git)"
+      - name: Starts and answers
+        run: |
+          docker run -d --name app -p 8080:8080 -e GEMINI_API_KEY=not-a-real-key analyst
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz && break; sleep 1; done
+          curl -sf http://127.0.0.1:8080/ | grep -q "Growth Analyst"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/guest-token)" = 404
+      - if: failure()
+        run: docker logs app

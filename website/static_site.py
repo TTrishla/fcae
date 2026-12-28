@@ -27,7 +27,7 @@ from typing import Any, Callable
 from pipelines.check.upload import browser_plan
 from pipelines.common.config import REPO_ROOT, Settings, load_clients, load_settings, website_export_file
 from pipelines.reference.zip_centroids import zip_centroid_file
-from website.server import CLIENT, PAGES, render_page
+from website.server import CLIENT, PUBLIC_PAGES, render_page
 
 ROOT = Path(__file__).resolve().parent
 ALL = "All"
@@ -454,8 +454,8 @@ def goal_report() -> dict[str, Any]:
               "market × revenue per customer, growing each year with the industry.")],
         [text("Why these two cities", "The biggest markets within a day's drive of your warehouse")],
         [note("Size: the two biggest target markets in the comparison. Growth: both are growing. Each needs its own "
-              "warehouse. Together they make the most of any pair, so the goal is reachable at a level you already "
-              "reach in your own best zip codes.")],
+              "warehouse. Together they bring in the most of any two cities compared. The 5-year path page shows how "
+              "much of your goal they cover.")],
     ]}
 
 
@@ -767,7 +767,7 @@ def build(out: Path, base: str, cube: Cube, settings: Settings | None = None) ->
     if out.exists():
         shutil.rmtree(out)
     written = []
-    for path in PAGES:
+    for path in PUBLIC_PAGES:
         written.append(page_file(out, path))
         write(written[-1], render_page(path, base=base, static=True))
     for slug in REPORTS:

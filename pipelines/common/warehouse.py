@@ -1,93 +1,103 @@
-"""DuckDB helpers shared by every layer: connections, ops tables, run log."""
+"""The client's DuckDB database: opening it, running SQL files, and `logged_step`, which every layer builds inside.
+
+A logged step is one transaction and one row in ops.run_log. If anything in it fails, nothing it did is kept and the
+error is logged, so a layer is either the last good version or the new one, never half of each.
+"""
 from __future__ import annotations
 
-import uuid
+import argparse
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
+from uuid import uuid4
 
 import duckdb
 
 from pipelines.common.config import Settings, client_database, schema
 
+LAYERS = ("bronze", "silver", "gold", "ops")
 
-def q(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
+
+def q(name: str) -> str:
+    """A quoted SQL identifier."""
+    return f'''"{name.replace('"', '""')}"'''
 
 
 def now() -> datetime:
+    """UTC, without a time zone: the form the ops tables store."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def new_run_id() -> str:
-    return uuid.uuid4().hex
+    return uuid4().hex
+
+
+def layer_table(client: dict[str, Any], layer: str) -> str:
+    """The client's one bronze or silver table, ready to put in SQL."""
+    return f"{q(schema(client, layer))}.{q(client[layer]['table'])}"
+
+
+def run_sql_file(con: duckdb.DuckDBPyConnection, settings: Settings, file: str, **params: str) -> None:
+    """Run every statement of a file in the sql folder, after filling its {placeholders}."""
+    con.execute((settings.sql_dir / file).read_text(encoding="utf-8").format_map(params))
 
 
 @contextmanager
 def connect(settings: Settings, client: dict[str, Any], read_only: bool = False) -> Iterator[duckdb.DuckDBPyConnection]:
-    path: Path = client_database(settings, client)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(path), read_only=read_only)
-    try:
+    """The client's database; opened for writing, it is created with its schemas and ops tables if new."""
+    database = client_database(settings, client)
+    if not read_only:
+        database.parent.mkdir(parents=True, exist_ok=True)
+    with duckdb.connect(str(database), read_only=read_only) as con:
         if not read_only:
-            ensure_schemas(con, client)
+            run_sql_file(con, settings, "ops/tables.sql", **{layer: q(schema(client, layer)) for layer in LAYERS})
         yield con
-    finally:
-        con.close()
-
-
-def ensure_schemas(con: duckdb.DuckDBPyConnection, client: dict[str, Any]) -> None:
-    for layer in ("bronze", "silver", "gold", "ops"):
-        con.execute(f"CREATE SCHEMA IF NOT EXISTS {q(schema(client, layer))}")
-    ops = q(schema(client, "ops"))
-    con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {ops}.run_log (
-            run_id VARCHAR, pipeline VARCHAR, client_name VARCHAR, source_system VARCHAR, source_file VARCHAR,
-            started_at TIMESTAMP, ended_at TIMESTAMP, status VARCHAR, rows_in BIGINT, rows_loaded BIGINT,
-            error_message VARCHAR)""")
-    con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {ops}.loaded_files (
-            client_name VARCHAR, source_system VARCHAR, source_file VARCHAR, file_sha256 VARCHAR,
-            batch_id VARCHAR, run_id VARCHAR, rows_loaded BIGINT, loaded_at TIMESTAMP)""")
-    con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {ops}.dq_results (
-            run_id VARCHAR, client_name VARCHAR, check_name VARCHAR, action VARCHAR, rows_affected BIGINT,
-            status VARCHAR, description VARCHAR, checked_at TIMESTAMP)""")
-    con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {ops}.dq_rejected_rows (
-            run_id VARCHAR, client_name VARCHAR, check_name VARCHAR, source_file VARCHAR,
-            file_row_number BIGINT, invoice_id VARCHAR, line_id VARCHAR)""")
 
 
 @dataclass
-class RunLogEntry:
+class StepResult:
+    """What a step did. The code inside the step fills in the row counts."""
     pipeline: str
     client_name: str
     source_system: str
     source_file: str
-    status: str
-    rows_in: int
-    rows_loaded: int
+    status: str = "success"
+    rows_in: int = 0
+    rows_loaded: int = 0
     error: str | None = None
 
 
-def log_run(con: duckdb.DuckDBPyConnection, client: dict[str, Any], run_id: str, e: RunLogEntry,
-            started: datetime, ended: datetime) -> None:
-    con.execute(f"INSERT INTO {q(schema(client, 'ops'))}.run_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [run_id, e.pipeline, e.client_name, e.source_system, e.source_file, started, ended, e.status,
-                 e.rows_in, e.rows_loaded, e.error])
+@contextmanager
+def logged_step(con: duckdb.DuckDBPyConnection, client: dict[str, Any], run_id: str,
+                result: StepResult) -> Iterator[StepResult]:
+    started = now()
+
+    def log() -> None:
+        name, client_name, system, file, *outcome = astuple(result)
+        con.execute(f"INSERT INTO {q(schema(client, 'ops'))}.run_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [run_id, name, client_name, system, file, started, now(), *outcome])
+
+    con.begin()
+    try:
+        yield result
+        log()
+        con.commit()
+    except Exception as problem:  # noqa: BLE001 - reported in the log and the result, for every kind of failure
+        con.rollback()
+        result.status, result.rows_loaded, result.error = "failed", 0, f"{type(problem).__name__}: {problem}"
+        log()
 
 
-def render_sql(settings: Settings, relative: str, **params: str) -> str:
-    """Read a .sql file and fill {placeholders} (schema names, client values)."""
-    return (settings.sql_dir / relative).read_text().format(**params)
+def requested_client(description: str | None) -> str | None:
+    """The --client option every layer's command takes."""
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--client", metavar="CLIENT_ID", help="build only this client")
+    return parser.parse_args().client
 
 
-def run_sql_script(con: duckdb.DuckDBPyConnection, sql: str) -> None:
-    """Run statements separated by ';' at line end (no ';' inside string literals)."""
-    for statement in sql.split(";\n"):
-        if statement.strip() and not all(l.strip().startswith("--") or not l.strip()
-                                         for l in statement.splitlines()):
-            con.execute(statement)
+def exit_if_failed(results: Iterable[StepResult]) -> None:
+    """End the command with an error when a step failed, so `make` stops there."""
+    failures = [f"FAILED {r.client_name}, {r.source_file}: {r.error}" for r in results if r.status == "failed"]
+    if failures:
+        raise SystemExit("\n".join(failures))

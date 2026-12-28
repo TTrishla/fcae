@@ -137,11 +137,12 @@ cube(`potential_zip`, {
 // ---------- ARC and CD (the one source) and potential by product
 
 cube(`arc_cd`, {
-  sql_table: `gold.vw_arc_cd`,
+  sql_table: `gold.gold_fact_arc_cd`,
   title: `ARC and CD by segment and product`,
   description: `One row per segment and product category for the whole client, last 12 months. The unit follows ` +
     `the segment's value basis (customer, transaction or project): ARC = revenue / units with the product, CD = ` +
-    `units with it / all units in the segment. 'All segments' = every sale on the customer basis. Always filter ` +
+    `units with it / all units in the segment. One row per real segment (the whole-client product view is ` +
+    `the Atlas cube, an aggregation worked out from the sales lines). Always filter ` +
     `or group by segment_name.`,
   measures: {
     revenue: sum(`arc_cd`, `revenue`, { format: `currency`, title: `Revenue, last 12 months` }),

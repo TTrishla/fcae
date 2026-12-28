@@ -172,7 +172,7 @@ def test_arc_cd_on_each_value_basis(multi) -> None:
     """One ARC and CD per segment and product for the whole client, last 12 months, in the segment's unit."""
     v = {(seg, cat): row[2:] for row in multi(
         f"""SELECT segment_name, category, unit, revenue, units, units_total, arc, cd_pct, revenue_per_unit
-            FROM {G}.vw_arc_cd WHERE segment_key > 0""") for seg, cat in [row[:2]]}
+            FROM {G}.gold_fact_arc_cd""") for seg, cat in [row[:2]]}
     # b2b, customer: C1 bought Produce at HQ and Parma (one customer, 500); C2 Bakery only; INV-1 is too old
     assert v[("b2b", "Produce")] == ("customer", 500, 1, 2, 500, 50, 250)
     assert v[("b2b", "Bakery")] == ("customer", 200, 2, 2, 100, 100, 100)
@@ -186,10 +186,16 @@ def test_arc_cd_on_each_value_basis(multi) -> None:
         assert arc * cd / 100 == pytest.approx(per_unit)
 
 
-def test_atlas_arc_reads_the_one_source(multi) -> None:
-    atlas = multi(f"SELECT category, category_revenue, category_customers, total_customers FROM {G}.vw_current_region_arc_cd")
-    source = multi(f"SELECT category, revenue, units, units_total FROM {G}.vw_arc_cd WHERE segment_key = 0")
-    assert sorted(atlas) == sorted(source)
+def test_whole_client_arc_is_an_aggregation_not_a_segment(multi) -> None:
+    """The Atlas product view covers every segment, counting each customer once (customer basis), last 12 months:
+    Produce = C1, C3, G1 ($1,240); Bakery = C1, C2, C3, G1 ($710); 4 customers in all. Summing the segment rows
+    would count Produce buyers 6 times (1 b2b + 4 b2c invoices + 1 b2g project), so it is not stored as a segment."""
+    atlas = {cat: (rev, n, total) for cat, rev, n, total in multi(
+        f"SELECT category, category_revenue, category_customers, total_customers FROM {G}.vw_current_region_arc_cd")}
+    assert atlas == {"Produce": (1240, 3, 4), "Bakery": (710, 4, 4)}
+    assert one(multi(f"SELECT sum(units) FROM {G}.gold_fact_arc_cd WHERE category = 'Produce'")) == 6
+    assert one(multi(f"SELECT count(*) FROM {G}.gold_fact_arc_cd a LEFT JOIN {G}.dim_customer_segment s "
+                     f"USING (segment_key) WHERE s.segment_key IS NULL")) == 0
 
 
 def test_revenue_per_customer_is_sum_of_arc_x_cd(multi) -> None:
@@ -200,20 +206,34 @@ def test_revenue_per_customer_is_sum_of_arc_x_cd(multi) -> None:
 
 def test_penetration_is_client_level(multi) -> None:
     """Each zip code once (overlapping radii), with its nearest location; one benchmark per segment."""
-    rows, zips = one(multi(f"SELECT count(*), count(DISTINCT zip_code) FROM {G}.vw_market_zip WHERE segment_name = 'b2b'"))
+    rows, zips = one(multi(f"SELECT count(*), count(DISTINCT zip_code) FROM {G}.gold_fact_zip_penetration WHERE segment_name = 'b2b'"))
     union = one(multi(f"SELECT count(DISTINCT zip_code) FROM {G}.fact_market_area_zip WHERE area_type = 'Client location'"))
     overlap = one(multi(f"""SELECT count(*) FROM (SELECT zip_code FROM {G}.fact_market_area_zip
                             WHERE area_type = 'Client location' GROUP BY 1 HAVING count(*) = 2)"""))
     assert overlap > 0 and rows == zips == union
-    assert one(multi(f"SELECT client_location FROM {G}.vw_market_zip WHERE zip_code = '44129' AND segment_name = 'b2b'")) == PARMA
+    assert one(multi(f"SELECT client_location FROM {G}.gold_fact_zip_penetration WHERE zip_code = '44129' AND segment_name = 'b2b'")) == PARMA
     levels = multi(f"SELECT segment_name, count(*) FROM {G}.vw_benchmark_level GROUP BY 1")
     assert all(n == 6 for _, n in levels)
 
 
 def test_customer_counts_in_every_segment_it_buys_in(multi) -> None:
     """C1 bought b2b from both locations and b2c: once in b2b, once in b2c."""
-    by_seg = dict(multi(f"SELECT segment_name, customers FROM {G}.vw_market_zip WHERE zip_code = '44102'"))
+    by_seg = dict(multi(f"SELECT segment_name, customers FROM {G}.gold_fact_zip_penetration WHERE zip_code = '44102'"))
     assert by_seg == {"b2b": 1, "b2c": 1, "b2g": 0}
+
+
+def test_customers_are_counted_in_the_value_basis(multi) -> None:
+    """The customer count uses ARC's unit: C3 (b2c, transaction basis) bought on 3 invoices = 3 customers;
+    G1 (b2g, project basis) had 2 projects in the last 12 months = 2 customers; b2b counts customers."""
+    count = {(z, seg): n for z, seg, n in multi(
+        f"SELECT zip_code, segment_name, customers FROM {G}.gold_fact_zip_penetration WHERE customers > 0")}
+    assert count[("44107", "b2c")] == 3
+    assert count[("44114", "b2g")] == 2
+    assert count[("44102", "b2b")] == 1
+    buyers = dict(multi(f"SELECT segment_name, buyers_12m FROM {G}.vw_revenue_per_customer"))
+    assert buyers == {"b2b": 2, "b2c": 4, "b2g": 2}
+    units = dict(multi(f"SELECT segment_name, max(units_total) FROM {G}.gold_fact_arc_cd GROUP BY 1"))
+    assert units == buyers  # customers counted = the units ARC divides by
 
 
 def test_product_potential_formula(multi) -> None:

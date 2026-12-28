@@ -14,6 +14,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 import urllib.parse
 import urllib.request
 from http.cookiejar import CookieJar
@@ -21,7 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from ai.growth_analyst.agent import ask, explain
+from ai.growth_analyst.data import load_ai_config
 from pipelines.check.upload import check_file
+from pipelines.approval import form
 from pipelines.common.config import home_story_file, load_clients, load_settings, website_export_file
 from website.story.home import PAGES as STORY_PAGES, STORY_BACK, render as render_story
 
@@ -102,6 +106,13 @@ PAGES: dict[str, dict[str, Any]] = {
                             "subtitle": "Strategic partners who sell to the same customers, wholesalers you could "
                                         "buy, and where to look first.",
                             "slug": "expansion-partners", "height": 1500},
+    "/approval": {"nav": "Approve your plan", "title": "Strategic approval form", "step": "Step 6 · " + DEMO,
+                  "subtitle": "Five decisions. Your answers shape the final report.",
+                  "body": "approval.html", "script": "approval.js.html"},
+    # local: needs this server (and a model API key), so the public static site leaves it out
+    "/analyst": {"nav": "Growth Analyst", "title": "Growth Analyst", "step": "Ask AI · " + DEMO,
+                 "subtitle": "Ask how to grow. Get a ranked plan with dollar figures.",
+                 "body": "analyst.html", "script": "analyst.js.html", "local": True},
 }
 # The rest of the story, one page per product (website/story/home.py); outside the menu and Back / Next.
 for _key, _path, _title, *_ in STORY_PAGES[1:]:
@@ -109,6 +120,8 @@ for _key, _path, _title, *_ in STORY_PAGES[1:]:
                     "subtitle": "Know your customers, find where to grow next, and put a dollar figure on it."}
 DASHBOARDS = {page["slug"] for page in PAGES.values() if "slug" in page}  # slugs the website may embed
 FLOW = [p for p, v in PAGES.items() if not str(p).startswith("/story/")]  # Back / Next follow this order
+PUBLIC_PAGES = [p for p, v in PAGES.items() if not v.get("local")]  # the pages the static site has
+ANALYST_BUSY = threading.Lock()  # one question at a time: each one uses up API quota
 
 STATIC = {  # URL path -> (file, content type). Only these files are served.
     "/embedded-sdk.js": (ROOT / "node_modules/@superset-ui/embedded-sdk/bundle/index.js",
@@ -207,6 +220,13 @@ def foundation_body() -> str:
         'month by month, products and buying pattern.</p></div>')
 
 
+def approval_form() -> dict[str, Any] | None:
+    """The plan the client approves (pipelines/approval.py), or None before make gold."""
+    settings = load_settings()
+    current = form(settings, next(c for c in load_clients(settings) if c["client_id"] == CLIENT))
+    return current if current["worth"] else None
+
+
 PRIVACY = {False: "The file is checked and then deleted: nothing is kept.",
            True: "The file is checked here, in your browser: it is never uploaded or kept."}
 
@@ -250,11 +270,14 @@ def page_body(page: dict[str, Any], static: bool = False) -> str:
     if "slug" in page:
         text += (ROOT / "pages" / ("report.html" if static else "dashboard.html")).read_text()
     text = book_call(text)
+    if "{{APPROVAL}}" in text:   # "<" is escaped so that no value can end the script element it sits in
+        return text.replace("{{APPROVAL}}", json.dumps(approval_form()).replace("<", "\\u003c"))
     cfg = load_settings().upload_check
     return fill(text, {"HEIGHT": str(int(page.get("height", 1200))), "MAX_MB": str(cfg["max_megabytes"]),
                        "REQUIRED": html.escape(", ".join(cfg["required_columns"])),
                        "OPTIONAL": html.escape(", ".join(cfg["optional_columns"])),
-                       "SLUG": html.escape(page.get("slug", "")), "PRIVACY": PRIVACY[static]})
+                       "SLUG": html.escape(page.get("slug", "")),
+                       "MAX_QUESTION": str(load_ai_config()["max_question_chars"]), "PRIVACY": PRIVACY[static]})
 
 
 def static_scripts(page: dict[str, Any], base: str) -> str:
@@ -263,7 +286,8 @@ def static_scripts(page: dict[str, Any], base: str) -> str:
     libs = load_settings().static_site["libraries"]
     out = ""
     if "script" in page:
-        out += f'<script>window.fcaeCheckReady = import("{base}assets/check.js").then((m) => m.check);</script>\n'
+        if page["script"] == "check.js.html":
+            out += f'<script>window.fcaeCheckReady = import("{base}assets/check.js").then((m) => m.check);</script>\n'
         out += page_body({"body": page["script"]}, static=True)
     if "slug" in page:
         out += (f'<script src="{libs["leaflet_js"]}"></script>\n<script src="{libs["echarts"]}"></script>\n'
@@ -285,7 +309,7 @@ def render_page(path: str, base: str = "/", static: bool = False) -> str:
             return text.replace('href="/', f'href="{base}') if base != "/" else text
     group = page.get("group")
     nav = "\n      ".join(link(p, v["nav"], p == path or (group is not None and v.get("group") == group))
-                           for p, v in PAGES.items() if "nav" in v)
+                           for p, v in PAGES.items() if "nav" in v and (p in PUBLIC_PAGES or not static))
     tabs = ""
     if group:
         group_name = next(v["nav"] for v in PAGES.values() if v.get("group") == group and "nav" in v)
@@ -293,11 +317,12 @@ def render_page(path: str, base: str = "/", static: bool = False) -> str:
             link(p, v["tab"], p == path) for p, v in PAGES.items() if v.get("group") == group) + "</nav>"
     if path not in FLOW:  # a story page before make gold: send the visitor Home
         path, page, group = "/", PAGES["/"], None
-    i = FLOW.index(path)
-    back = (f'<a href="{FLOW[i - 1]}">← {html.escape(PAGES[FLOW[i - 1]].get("tab") or PAGES[FLOW[i - 1]]["nav"])}</a>'
+    flow = [p for p in FLOW if p in PUBLIC_PAGES or not static]
+    i = flow.index(path)
+    back = (f'<a href="{flow[i - 1]}">← {html.escape(PAGES[flow[i - 1]].get("tab") or PAGES[flow[i - 1]]["nav"])}</a>'
             if i > 0 else "")
-    nxt = (f'<a class="next" href="{FLOW[i + 1]}">{html.escape(PAGES[FLOW[i + 1]].get("tab") or PAGES[FLOW[i + 1]]["nav"])} →</a>'
-           if i < len(FLOW) - 1 else "")
+    nxt = (f'<a class="next" href="{flow[i + 1]}">{html.escape(PAGES[flow[i + 1]].get("tab") or PAGES[flow[i + 1]]["nav"])} →</a>'
+           if i < len(flow) - 1 else "")
     scripts = ""
     if static:
         scripts = static_scripts(page, base)
@@ -334,6 +359,9 @@ def run_check(body: bytes, sample: bool) -> dict[str, Any]:
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 (http.server naming)
         url = urllib.parse.urlparse(self.path)
+        if url.path == "/api/analyst":
+            self.analyst()
+            return
         if url.path != "/api/check":
             self.send(404, b"Not found", "text/plain")
             return
@@ -353,6 +381,45 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001 - report any failure to the page, never a stack trace
             result = {"status": "error", "message": f"The check could not run ({type(exc).__name__})."}
         self.send(200, json.dumps(result).encode(), "application/json")
+
+    def analyst(self) -> None:
+        """Answer one question. JSON only: a browser then refuses to send it from another website."""
+        def reply(status: int, body: dict[str, Any]) -> None:
+            self.send(status, json.dumps(body).encode(), "application/json")
+        if self.headers.get_content_type() != "application/json":
+            return reply(415, {"error": "Send the question as JSON."})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 < length <= 10_000:
+                raise ValueError
+            question = json.loads(self.rfile.read(length))["question"]
+            if not isinstance(question, str):
+                raise ValueError
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return reply(400, {"error": "The question could not be read."})
+        refused = self.admit(question)
+        if refused:
+            return reply(refused[0], {"error": refused[1]})
+        try:
+            result = ask(question)
+        except Exception as exc:  # noqa: BLE001 - a readable message, never a stack trace
+            return reply(502, {"error": self.problem(exc)})
+        finally:
+            self.release()
+        reply(200, result)
+
+    # What the hosted version (website/hosted.py) does differently: who may ask, and what an error says.
+    def admit(self, question: str) -> tuple[int, str] | None:
+        """Start a question, or say why not (status, message). release() must follow a start."""
+        if ANALYST_BUSY.acquire(blocking=False):
+            return None
+        return 429, "The analyst is answering another question. Try again in a minute."
+
+    def release(self) -> None:
+        ANALYST_BUSY.release()
+
+    def problem(self, exc: Exception) -> str:
+        return explain(exc)
 
     def do_GET(self) -> None:  # noqa: N802 (http.server naming)
         url = urllib.parse.urlparse(self.path)
@@ -380,7 +447,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
 
 def main() -> None:

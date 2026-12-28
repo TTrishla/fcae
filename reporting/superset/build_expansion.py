@@ -68,8 +68,8 @@ def goal(api: Superset) -> str:
               "market × revenue per customer, growing each year with the industry.", 12, 9)],
         [text("Why these two cities", "The biggest markets within a day's drive of your warehouse")],
         [note("Size: the two biggest target markets in the comparison. Growth: both are growing. Each needs its "
-              "own warehouse. Together they make the most of any pair, so the goal is reachable at a level you "
-              "already reach in your own best zip codes.", 12, 9)],
+              "own warehouse. Together they bring in the most of any two cities compared. The 5-year path page shows how "
+              "much of your goal they cover.", 12, 9)],
     ]
     return publish(api, title, slug, finish(specs, ds), rows_layout(title, rows), lambda charts: [])
 
