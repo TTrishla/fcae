@@ -66,8 +66,9 @@ def report(site: Path, slug: str) -> dict:
 
 
 def test_every_page_and_file_is_written(site: Path) -> None:
-    for path in server.PAGES:
+    for path in server.PUBLIC_PAGES:
         assert static_site.page_file(site, path).exists(), path
+    assert not static_site.page_file(site, "/analyst").exists()  # needs a server: local site only
     for name in ["404.html", ".nojekyll", "assets/reports.js", "assets/check.js", "data/check_plan.json",
                  "data/zips.txt", "data/sample_upload.csv", *(f"data/{s}.json" for s in static_site.REPORTS)]:
         assert (site / name).exists(), name
@@ -75,7 +76,7 @@ def test_every_page_and_file_is_written(site: Path) -> None:
 
 
 def test_links_stay_under_the_site_address(site: Path) -> None:
-    for path in server.PAGES:
+    for path in server.PUBLIC_PAGES:
         page = static_site.page_file(site, path).read_text()
         hrefs = re.findall(r'href="(/[^"]*)"', page)
         assert hrefs and all(h.startswith("/fcae/") for h in hrefs), (path, hrefs)

@@ -1,0 +1,94 @@
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id), data = JSON.parse($("saf-data").textContent), box = $("decisions");
+  if (!data) { $("saf").innerHTML = '<section class="card"><p class="muted">No plan to approve yet: run <code>make gold</code>.</p></section>'; return; }
+  const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const millions = (v) => "$" + (v / 1e6).toFixed(1) + "M";
+  const now = data.decisions, controls = {};
+
+  // One card per decision. read() gives its value; the card shows whether it differs from the plan.
+  function card(name, title, text, inner, read) {
+    const el = document.createElement("section");
+    el.className = "card";
+    el.innerHTML = `<div class="head"><h2>${esc(title)}</h2><span class="state"></span></div><p>${text}</p>${inner}
+      <label class="why" hidden>Why?<input class="reason" maxlength="200"></label>`;
+    box.append(el);
+    controls[name] = {el, title, read: () => read(el)};
+  }
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const changed = (name) => !same(controls[name].read(), now[name].value);
+
+  for (const name of Object.keys(now).filter((n) => n.startsWith("operating_radius: ")))
+    card(name, "How far you serve", `Customers within this distance of ${esc(name.slice(18))}.`,
+      `<div><input type="number" min="1" max="500" value="${now[name].value}" aria-label="Miles" style="width: 110px"> miles</div>`,
+      (el) => Number(el.querySelector("input[type=number]").value));
+  card("target_market", "Who you want to reach",
+    data.target_market.map((s) => `<strong>${esc(s.segment)}:</strong> ${esc(s.types.join(", "))}`).join("<br>"),
+    `<label>Change it to (leave empty to keep)<br><input class="market" maxlength="200" style="width: 100%"></label>`,
+    (el) => el.querySelector(".market").value.trim() || now.target_market.value);
+  card("level", "How ambitious to be", "Your own best areas set the levels. Remarkable is the highest.",
+    `<div><select aria-label="Level">${data.levels.map((l) => `<option${l === now.level.value ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`,
+    (el) => el.querySelector("select").value);
+  card("cities", "Where to open next", `What each city could bring over ${data.years} years, within ${data.city_miles} miles.`,
+    `<div class="cities">${data.cities.map((c) => `<label><input type="checkbox" value="${esc(c)}"${now.cities.value.includes(c) ? " checked" : ""}>
+      <span>${esc(c)}<strong data-city="${esc(c)}"></strong></span></label>`).join("")}</div><p id="total" role="status"></p>`,
+    (el) => [...el.querySelectorAll(":checked")].map((i) => i.value));
+  card("goal_revenue", "Your goal", `Total revenue from new cities over ${data.years} years.`,
+    `<div>$ <input type="number" min="1" step="100000" value="${now.goal_revenue.value}" aria-label="Goal in dollars" style="width: 190px"></div>`,
+    (el) => Number(el.querySelector("input[type=number]").value));
+
+  function refresh() {
+    for (const [name, c] of Object.entries(controls)) {
+      const is = changed(name), state = c.el.querySelector(".state");
+      state.textContent = is ? "Changed" : "✓ As planned";
+      state.classList.toggle("changed", is);
+      c.el.querySelector(".why").hidden = !is;
+    }
+    const worth = data.worth[controls.level.read()] || {}, goal = controls.goal_revenue.read();
+    box.querySelectorAll("[data-city]").forEach((el) => { const v = worth[el.dataset.city]; el.textContent = v === undefined ? "" : millions(v); });
+    const total = controls.cities.read().reduce((sum, c) => sum + (worth[c] || 0), 0);
+    $("total").innerHTML = `Together: <strong style="display: inline">${millions(total)}</strong> of your ${millions(goal || 0)} goal.`;
+  }
+
+  function problem(text, el) { $("problem").textContent = text; if (el) el.focus(); return false; }
+  function complete() {
+    for (const [name, c] of Object.entries(controls)) {
+      const value = c.read(), input = c.el.querySelector("input, select");
+      if (typeof value === "number" && !(value > 0)) return problem(`${c.title}: enter a number above 0.`, input);
+      if (Array.isArray(value) && !value.length) return problem(`${c.title}: pick at least one city.`, input);
+      const reason = c.el.querySelector(".reason");
+      if (changed(name) && !reason.value.trim()) return problem(`${c.title}: say why you changed it.`, reason);
+    }
+    if (!$("by").value.trim()) return problem("Add your name to approve.", $("by"));
+    return true;
+  }
+
+  // JSON values are valid YAML, which keeps any text a visitor types safely quoted.
+  function decisionsFile() {
+    const day = new Date(), pad = (n) => String(n).padStart(2, "0"), y = JSON.stringify;
+    const lines = [`# Strategic approval form: ${data.client_name.replace(/[\r\n]/g, " ")}`, `client_id: ${y(data.client_id)}`,
+      `approved_by: ${y($("by").value.trim())}`, `approved_on: ${y(`${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`)}`,
+      `note: ${y($("note").value.trim())}`, "decisions:"];
+    for (const [name, c] of Object.entries(controls)) {
+      lines.push(`  ${y(name)}:`, `    status: ${changed(name) ? "changed" : "approved"}`, `    value: ${y(c.read())}`);
+      if (changed(name)) lines.push(`    was: ${y(now[name].value)}`, `    reason: ${y(c.el.querySelector(".reason").value.trim())}`);
+    }
+    return lines.join("\n") + "\n";
+  }
+
+  $("saf").addEventListener("input", () => { refresh(); $("problem").textContent = ""; $("done").hidden = true; });
+  $("saf").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!complete()) return;
+    const text = decisionsFile(), n = Object.keys(controls).filter(changed).length;
+    const a = document.createElement("a"), url = URL.createObjectURL(new Blob([text], {type: "text/yaml"}));
+    a.href = url; a.download = `${data.client_id}-decisions.yaml`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $("file").textContent = text;
+    $("done-text").textContent = n ? `You approved the plan with ${n} change${n === 1 ? "" : "s"}.` : "You approved the plan as it is.";
+    $("done").hidden = false;
+    $("done").querySelector("h2").focus();
+  });
+  refresh();
+})();
+</script>

@@ -52,7 +52,8 @@ def client_naics(settings: Settings) -> dict[str, set[str]]:
         market = client.get("market")
         if not market:
             continue
-        zbp |= {t["naics"] for t in market["target_market"]["b2b"]}
+        # every segment's business entries (any segment name from the config; household entries have no naics)
+        zbp |= {t["naics"] for entries in market["target_market"].values() for t in entries if t.get("naics")}
         zbp.add(market["competitors"]["zbp_naics"])
         zbp |= {t["naics"] for kind in market.get("partners", {}).values() for t in kind}
         types |= {t["naics"] for t in market["competitors"]["types"]}

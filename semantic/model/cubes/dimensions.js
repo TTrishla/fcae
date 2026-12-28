@@ -62,6 +62,10 @@ cube(`dim_customer_segment`, {
     segment_key: { sql: `segment_key`, type: `number`, primary_key: true },
     segment_name: { sql: `segment_name`, type: `string` },
     segment_description: { sql: `segment_description`, type: `string` },
+    value_basis: {
+      sql: `value_basis`, type: `string`,
+      description: `The unit of ARC and CD for the segment: customer, transaction or project.`,
+    },
   },
 });
 
@@ -84,7 +88,7 @@ cube(`dim_location`, {
 });
 
 cube(`dim_client_location`, {
-  sql: `SELECT c.client_location_key, c.location_name, c.location_type,
+  sql: `SELECT c.client_location_key, c.location_name, c.location_type, c.radius_miles,
                l.address, l.zip_code, l.city, l.state, l.latitude, l.longitude
         FROM gold.dim_client_location c
         JOIN gold.dim_location l ON l.location_key = c.location_key`,
@@ -93,6 +97,7 @@ cube(`dim_client_location`, {
     client_location_key: { sql: `client_location_key`, type: `number`, primary_key: true },
     location_name: { sql: `location_name`, type: `string` },
     location_type: { sql: `location_type`, type: `string` },
+    radius_miles: { sql: `radius_miles`, type: `number`, description: `The analyst's confirmed operating radius (empty until the radius file sets it).` },
     address: { sql: `address`, type: `string` },
     zip_code: { sql: `zip_code`, type: `string` },
     latitude: { sql: `latitude`, type: `number` },

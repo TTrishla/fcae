@@ -64,10 +64,25 @@ bronze:
 
 silver:
   table: transactions
-  customer_segment_by_channel:   # b2b / b2c for now; finer segments later
+  # Each line's segment: from the source's channel (below), or from a column in the data
+  # (customer_segment_column, values renamed with customer_segment_values). The segment sits on every line,
+  # so one customer can buy in more than one segment.
+  customer_segment_by_channel:
     b2b: b2b
     b2c: b2c
   customer_type_column: segment   # the client's own customer type (grocer, restaurant, school...), kept as received
+  # project_id_column: job_number # optional: the column that groups instalment invoices into one project
+
+# The client's customer segments: any names, usually 2 to 5 (b2b, b2c, b2g, direct...).
+# value_basis = the unit of ARC and CD for the segment (last 12 months, all locations together):
+#   customer    = ARC per customer who bought the product; CD = share of customers     (known, repeat customers)
+#   transaction = ARC per transaction with the product; CD = share of transactions     (walk-in sales, no reusable ID)
+#   project     = ARC per project with the product; CD = share of projects             (instalment jobs; needs
+#                 silver.project_id_column)
+# Potential = benchmark level % x target market x ARC x CD. See docs/build/step-03-segments-arc-penetration.md.
+segments:
+  - {segment: b2b, label: Business customers (wholesale invoicing), value_basis: customer}
+  - {segment: b2c, label: Households ordering online, value_basis: customer}
 
 # Customer Atlas view settings (approved on the strategy approval form).
 atlas:
@@ -89,15 +104,16 @@ personas:
 # Industry Analysis (approved on the strategy approval form, 2026-12-12). Public data only:
 # Census business and household counts per zip code, Economic Census, Statistics of US Businesses, BLS spending.
 market:
-  radius_miles: 30          # zip codes whose centre is within this distance of a client location
+  # Operating radius per location: config/clients/demo_foodhub_operating_radius.csv (location_name, radius_miles),
+  # set by the analyst from the 85% reach on the operating radius page. Until it exists, the suggested radius is used.
   zbp_year: 2023            # latest ZIP Code Business Patterns year for counts; growth from the previous year
-  target_market:            # who counts as a potential customer, per segment
-    b2b:                    # businesses per zip code (ZIP Code Business Patterns)
+  target_market:            # who counts as a potential customer, per segment (any segment from `segments`)
+    b2b:                    # an entry with naics = businesses per zip code (ZIP Code Business Patterns)
       - {type: Grocery stores, naics: "445110", official_name: "Supermarkets and Other Grocery Retailers (except Convenience Retailers)"}
       - {type: Restaurants, naics: "722511", official_name: Full-Service Restaurants}
       - {type: Restaurants, naics: "722513", official_name: Limited-Service Restaurants}
       - {type: Private schools, naics: "611110", official_name: Elementary and Secondary Schools}
-    b2c:                    # households per zip code area (ACS table B19001)
+    b2c:                    # an entry with acs_columns = households per zip code area (ACS table B19001)
       - {type: "Households earning $75K+", acs_columns: [B19001_E013, B19001_E014, B19001_E015, B19001_E016, B19001_E017],
          official_name: "Household Income in the Past 12 Months: $75,000 and over"}
   benchmark:                # levels = percentiles of penetration over zip codes with customers (approved rule)

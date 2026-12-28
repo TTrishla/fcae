@@ -1,0 +1,146 @@
+<script>
+(() => {
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const $ = (id) => document.getElementById(id);
+  const out = $("answer"), box = $("question"), go = $("go"), hint = $("ask-hint"), announce = $("announce");
+  const examples = [...document.querySelectorAll(".examples button")];
+  const HINT = hint.textContent;
+  const many = (n, one, more = one + "s") => `${n} ${n === 1 ? one : more}`;
+  const spoken = (s) => s < 60 ? many(s, "second") : many(Math.floor(s / 60), "minute") + (s % 60 ? " " + many(s % 60, "second") : "");
+  let timer, busy = false;
+
+  // Bring a heading below the sticky header and put the keyboard and screen reader there.
+  function goTo(el) {
+    el.style.scrollMarginTop = document.querySelector("header").offsetHeight + 40 + "px";
+    el.focus({preventScroll: true});
+    el.scrollIntoView({block: "start"});
+  }
+
+  function setBusy(on) {
+    busy = on;
+    go.disabled = on; box.readOnly = on;
+    examples.forEach((b) => { b.disabled = on; });
+    go.textContent = on ? "Working…" : "Get my plan";
+    go.classList.remove("ready");
+    hint.textContent = HINT;
+  }
+
+  function showWait(question) {
+    out.hidden = false;
+    out.innerHTML = `<div class="card ga"><h2 tabindex="-1">Working on your plan</h2>
+      <p>“${esc(question)}”</p>
+      <div><span class="clock" role="timer" aria-label="Time so far">0:00</span> <span class="muted">so far. Usually a few minutes.</span></div>
+      <p class="muted">Keep this page open, or you lose the answer.</p></div>`;
+    const clock = out.querySelector(".clock"), start = Date.now();
+    timer = setInterval(() => {
+      const s = Math.floor((Date.now() - start) / 1000);
+      clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    }, 1000);
+    goTo(out.querySelector("h2"));
+    return start;
+  }
+
+  function showError(message, wait) {
+    out.innerHTML = `<div class="card ga"><h2 tabindex="-1">${wait ? "Not right now" : "No answer this time"}</h2>
+      <p>${esc(message)}</p>
+      <p class="muted">Your question is still in the box above.</p>
+      <div class="askrow"><button class="btn" type="button" data-do="retry">Try again</button>
+      <button class="btn secondary" type="button" data-do="edit">Change the question</button></div></div>`;
+    goTo(out.querySelector("h2"));
+  }
+
+  const figures = (list) => `<div class="figures">${list.map((f) => `<div class="kpi"><span>${esc(f.label)}</span>
+    <strong${String(f.value).length > 18 ? ' class="words"' : ""}>${esc(f.value)}</strong>
+    <span><a href="#lookup-${esc(f.lookup)}" data-lookup="${esc(f.lookup)}" aria-label="Where this comes from: ${esc(f.source)}, lookup ${esc(f.lookup)}">${esc(f.about ? f.source + ": " + f.about : f.source)}</a></span></div>`).join("")}</div>`;
+
+  function verdict(r) {
+    const again = r.reviews > 1;
+    if (r.reviewed === false) return `<div class="verdict open"><p><strong>Not reviewed.</strong> The Reviewer did not finish, so check this plan with extra care.</p></div>`;
+    if (!r.concerns.length) return `<div class="verdict"><p><strong>✓ Reviewer approved</strong>${again ? " after one revision" : ""}</p></div>`;
+    return `<div class="verdict open"><p><strong>Reviewer still has concerns${again ? " after one revision" : ""}</strong></p>
+      <ul style="padding-left: 20px">${r.concerns.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>`;
+  }
+
+  function findings(f) {
+    if (f.problem) return `<details><summary>${esc(f.agent)}: did not finish</summary><p>${esc(f.problem)}</p></details>`;
+    const body = f.items.length ? `<ol class="findings">${f.items.map((x) => `<li><p>${esc(x.text)}</p>${figures(x.figures)}</li>`).join("")}</ol>`
+      : "<p>This analyst had nothing to add to this question.</p>";
+    return `<details><summary>${esc(f.agent)}: ${many(f.items.length, "finding")}</summary>${body}</details>`;
+  }
+
+  function showResult(r, seconds) {
+    const failed = r.findings.filter((f) => f.problem), problems = failed.map((f) => f.problem);
+    const notes = r.notes.filter((n) => !problems.includes(n));
+    const missing = failed.map((f) => `<div class="verdict open"><p><strong>Incomplete:</strong> the ${esc(f.agent)} did not finish.</p></div>`).join("");
+    const actions = r.actions.length ? `<h2 style="margin-top: 8px">Your plan</h2>
+      <ol class="actions">${r.actions.map((a) => `<li class="card ga"><div class="action"><span class="rank" aria-hidden="true">${esc(a.rank)}</span><h3>${esc(a.title)}</h3>
+        <p>${esc(a.why)}</p>${figures(a.figures)}<p><strong>Do this week:</strong> ${esc(a.first_step)}</p></div></li>`).join("")}</ol>`
+      : `<div class="card ga"><h2>No actions suggested</h2><p>The data can't answer this. Try asking about customers, products, zip codes, new cities, partners or competitors.</p>
+        <div><button class="btn secondary" type="button" data-do="another">Ask another question</button></div></div>`;
+    const steps = r.steps.length ? `<ol class="lookups">${r.steps.map((s) => `<li id="lookup-${esc(s.lookup)}" tabindex="-1"><strong>${esc(s.lookup)} · ${esc(s.source)}</strong>, read by the ${esc(s.agent)}<br>
+      <span class="muted">${esc(s.detail.replaceAll("_", " "))} (${many(s.rows, "row")})</span></li>`).join("")}</ol>` : "<p>No lookups were made.</p>";
+    const sentBack = r.usage?.sent_back || 0;
+    out.innerHTML = `<div class="card ga"><h2 tabindex="-1">Short answer</h2><p class="muted">You asked: “${esc(r.question)}”</p>
+        <p style="font-size: 19px; max-width: 80ch">${esc(r.answer)}</p>
+        <p><strong>Main risk:</strong> ${esc(r.caution)}</p>${missing}${verdict(r)}</div>
+      ${actions}
+      <div class="card ga"><h2>See the work</h2>
+        ${r.findings.map(findings).join("")}
+        <details id="lookups"><summary>Data used: ${many(r.steps.length, "lookup")}</summary>${steps}</details>
+        <details><summary>Notes</summary><ul style="padding-left: 20px">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}
+          <li>Answered in ${spoken(seconds)} by ${esc(r.model)}.</li>
+          <li>${sentBack ? `The automatic check on figures sent work back ${many(sentBack, "time")} before accepting it.` : "The automatic check on figures sent no work back."}</li>
+          <li>The Reviewer is an AI agent too. Check the plan before acting on it.</li></ul></details>
+        ${r.actions.length ? '<div><button class="btn secondary" type="button" data-do="another">Ask another question</button></div>' : ""}</div>`;
+    goTo(out.querySelector("h2"));
+  }
+
+  async function ask() {
+    if (busy) return;
+    const question = box.value.trim();
+    if (!question) { hint.textContent = "Write a question first, or pick an example."; box.focus(); return; }
+    setBusy(true);
+    const start = showWait(question);
+    let resp, reply, message;
+    try {
+      resp = await fetch("/api/analyst", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({question})});
+      try { reply = await resp.json(); } catch { message = "The server sent back something this page could not read. Wait a minute, then try again."; }
+    } catch { message = "The connection dropped before an answer arrived. Check your internet connection, wait a minute, then try again."; }
+    clearInterval(timer);
+    setBusy(false);
+    announce.textContent = "";
+    if (reply && (reply.error || !resp.ok)) message = reply.error || "The team could not answer. Wait a minute, then try again.";
+    if (!message) {
+      try { showResult(reply, Math.round((Date.now() - start) / 1000)); announce.textContent = "The answer is ready."; return; }
+      catch { message = "The answer arrived but this page could not show it."; }
+    }
+    showError(message, resp?.status === 429);
+    announce.textContent = message;
+  }
+
+  function pressed() { examples.forEach((b) => b.setAttribute("aria-pressed", String(b.textContent === box.value))); }
+
+  $("ask").addEventListener("submit", (e) => { e.preventDefault(); ask(); });
+  box.addEventListener("input", () => { pressed(); go.classList.remove("ready"); hint.textContent = HINT; });
+  examples.forEach((b) => b.addEventListener("click", () => {
+    box.value = b.textContent;
+    pressed();
+    go.classList.add("ready");
+    hint.textContent = "Now press “Get my plan”. It takes a few minutes.";
+    go.focus();
+  }));
+  out.addEventListener("click", (e) => {
+    const link = e.target.closest("[data-lookup]"), button = e.target.closest("[data-do]");
+    if (link) {
+      e.preventDefault();
+      const row = $("lookup-" + link.dataset.lookup);
+      if (row) { $("lookups").open = true; goTo(row); }
+    } else if (button) {
+      if (button.dataset.do === "retry") ask();
+      else if (button.dataset.do === "edit") { goTo($("ask-title")); box.focus({preventScroll: true}); }
+      else goTo($("ask-title"));
+    }
+  });
+  pressed();
+})();
+</script>

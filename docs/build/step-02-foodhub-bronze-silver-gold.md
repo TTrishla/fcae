@@ -26,7 +26,7 @@ data/warehouse/fcae_client1_foodhub.duckdb
 ## Silver
 
 - Lean: data quality checks, then one table ready for gold.
-- Checks are in `pipelines/silver/build.py`. `reject` keeps a row out of silver (listed in `ops.dq_rejected_rows`), `warn` only counts, and `fix` counts rows silver corrects. All results go to `ops.dq_results`.
+- Checks are in `pipelines/silver/rules.py`. `reject` keeps a row out of silver (listed in `ops.dq_rejected_rows`), `warn` only counts, and `fix` counts rows silver corrects. All results go to `ops.dq_results`.
 - Address: the delivery address is used, with billing as the fallback. The street is split into `address_1` and `address_2` (Apt., Suite, Unit).
 - `latitude`/`longitude` are zip code centers from the US Census Gazetteer (`make reference`). Synthetic streets do not geocode, so `geocode_level` is `zip`.
 - `customer_segment` is b2b or b2c, taken from the source channel.

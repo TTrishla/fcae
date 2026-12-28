@@ -1,39 +1,24 @@
-"""Generate raw files for every client in config/clients/.
+"""Write the raw files of the demo clients. Each client config names the generator module that invents its data.
 
 Usage: python -m data.synthetic.generator.run [--client CLIENT_ID]
 """
 from __future__ import annotations
 
-import argparse
-import importlib
-from pathlib import Path
-from typing import Any
+from importlib import import_module
 
 from pipelines.common.config import Settings, load_clients, load_settings
+from pipelines.common.warehouse import requested_client
+
+RowCounts = dict[str, int]   # source -> rows
 
 
-def generate_client(client: dict[str, Any], raw_root: Path) -> dict[str, int]:
-    module = importlib.import_module(f"data.synthetic.generator.{client['generator']['module']}")
-    return module.generate(client, raw_root)
-
-
-def generate_all(settings: Settings, only: str | None = None) -> dict[str, dict[str, int]]:
-    results = {}
-    for client in load_clients(settings):
-        if only and client["client_id"] != only:
-            continue
-        results[client["client_id"]] = generate_client(client, settings.raw_root)
-    return results
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client", help="only this client_id")
-    args = parser.parse_args()
-    settings = load_settings()
-    for client_id, counts in generate_all(settings, args.client).items():
-        print(f"{client_id}: " + ", ".join(f"{s}={n}" for s, n in counts.items()))
+def generate_all(settings: Settings, only: str | None = None) -> dict[str, RowCounts]:
+    """Every client's raw files, parked clients included, or just one client's."""
+    return {client["client_id"]: import_module(f"{__package__}.{client['generator']['module']}").generate(
+                client, settings.raw_root)
+            for client in load_clients(settings) if only in (None, client["client_id"])}
 
 
 if __name__ == "__main__":
-    main()
+    for name, rows in generate_all(load_settings(), requested_client(__doc__)).items():
+        print(name, *(f"{source}: {count}" for source, count in rows.items()), sep="\n  ")

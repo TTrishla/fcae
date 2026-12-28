@@ -1,260 +1,179 @@
-"""Load raw files into one combined bronze table per client, exactly as received.
+"""Raw files -> bronze: one table per client that holds every transaction line exactly as received.
 
-The bronze table has one row per transaction line (the configured transaction
-sources stacked), with the matching lookup rows (customers, products) attached
-by their key. Every business value is the raw text: no trimming, no casting,
-no dedupe. A key with no match leaves the lookup columns NULL.
+DuckDB does the work in sets. Each raw file becomes a staging table of text columns; the client's lookup files
+(customers, products) are joined on by key; the result is appended with where each line came from. Nothing is trimmed,
+converted or removed here: that is silver's job. A file whose content was loaded before is skipped.
 
-A transaction file whose sha256 is already in ops.loaded_files is skipped.
 Usage: python -m pipelines.bronze.loader [--client CLIENT_ID]
 """
 from __future__ import annotations
 
-import argparse
-import csv
 import hashlib
-import io
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
+from uuid import uuid4
 
 import duckdb
 from openpyxl import load_workbook
 
 from pipelines.common.config import Settings, active_clients, load_settings, schema
-from pipelines.common.warehouse import RunLogEntry, connect, log_run, new_run_id, now, q
+from pipelines.common.warehouse import (StepResult, connect, exit_if_failed, layer_table, logged_step, new_run_id, now,
+                                        q, requested_client)
 
-PIPELINE = "bronze_load"
-META_COLUMNS = ["_client_name", "_source_system", "_source_file", "_file_row_number", "_lookup_files",
-                "_batch_id", "_loaded_at", "_row_hash"]
-
-
-@dataclass
-class Table:
-    header: list[str]
-    rows: list[list[str | None]]
+META_TYPES = {"_client_name": "VARCHAR", "_source_system": "VARCHAR", "_source_file": "VARCHAR",
+              "_file_row_number": "BIGINT", "_lookup_files": "VARCHAR", "_batch_id": "VARCHAR",
+              "_loaded_at": "TIMESTAMP", "_row_hash": "VARCHAR"}
+META_COLUMNS = list(META_TYPES)
+ROW = "_row"                      # staging tables: the line's position in its file, from 1
+NEVER_NULL = "\x01no-null\x01"    # an empty CSV field is empty text, not a missing value
 
 
-# ---------------------------------------------------------------- raw files
+# ---------------------------------------------------------------- finding and staging raw files
 
-def file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def read_csv(path: Path) -> Table:
-    reader = csv.reader(io.StringIO(path.read_bytes().decode("utf-8"), newline=""))
-    header = next(reader)
-    return Table(header, [list(r) for r in reader])
-
-
-def cell_text(value: Any) -> str | None:
-    """Excel cell as text. Empty cell -> NULL; integral numbers keep their stored form."""
-    if value is None:
-        return None
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value)
-
-
-def read_xlsx(path: Path, sheet: str | None) -> Table:
-    wb = load_workbook(path, read_only=True, data_only=True)
-    try:
-        rows = (wb[sheet] if sheet else wb.worksheets[0]).iter_rows(values_only=True)
-        header = [cell_text(v) or "" for v in next(rows)]
-        return Table(header, [[cell_text(v) for v in r] for r in rows])
-    finally:
-        wb.close()
-
-
-def read_raw(path: Path, source: dict[str, Any]) -> Table:
-    if source["file_format"] == "csv":
-        return read_csv(path)
-    if source["file_format"] == "xlsx":
-        return read_xlsx(path, source.get("sheet"))
-    raise ValueError(f"Unsupported file_format: {source['file_format']}")
-
-
-def source_config(client: dict[str, Any], name: str) -> dict[str, Any]:
-    return next(s for s in client["sources"] if s["source_system"] == name)
+def source(client: dict[str, Any], name: str) -> dict[str, Any]:
+    return {s["source_system"]: s for s in client["sources"]}[name]
 
 
 def source_files(settings: Settings, client: dict[str, Any], name: str) -> list[Path]:
-    """raw/<client>/<source>/<load_date>/<file>, oldest load date first."""
-    src = source_config(client, name)
-    return sorted((settings.raw_root / client["client_id"] / name).glob(f"*/{src['file_pattern']}"))
+    """The source's files, oldest load date first: <raw_root>/<client_id>/<source>/<load date>/<file>."""
+    folder = settings.raw_root / client["client_id"] / name
+    return sorted(folder.glob("*/" + source(client, name)["file_pattern"]))
 
 
-def display_path(settings: Settings, path: Path) -> str:
-    for base in (settings.repo_root, settings.raw_root.parent):
-        if path.is_relative_to(base):
-            return str(path.relative_to(base))
-    return str(path)
+def recorded_path(settings: Settings, file: Path) -> str:
+    """How the file is named in the warehouse: without the part of the path that differs between computers."""
+    roots = [r for r in (settings.repo_root, settings.raw_root.parent) if file.is_relative_to(r)]
+    return str(file.relative_to(roots[0]) if roots else file)
 
 
-def row_hash(values: list[str | None]) -> str:
-    return hashlib.sha256("\x1f".join("\x00" if v is None else v for v in values).encode("utf-8")).hexdigest()
+def excel_text(value: Any) -> str | None:
+    """Excel stores 12 as 12.0; the text is what the person who typed it saw."""
+    if value is None:
+        return None
+    return f"{value:.0f}" if isinstance(value, float) and value.is_integer() else str(value)
+
+
+def stage(con: duckdb.DuckDBPyConnection, file: Path, spec: dict[str, Any], table: str) -> list[str]:
+    """Copy a raw file into a temporary table, all columns text, and return the file's column names."""
+    if spec["file_format"] == "csv":
+        con.execute(f"""CREATE OR REPLACE TEMP TABLE {q(table)} AS
+            SELECT row_number() OVER () AS {ROW}, * FROM read_csv(?, header = true, all_varchar = true, delim = ',',
+                quote = '"', escape = '"', nullstr = ?, strict_mode = true, null_padding = false, parallel = false)""",
+                    [str(file), NEVER_NULL])
+    elif spec["file_format"] == "xlsx":
+        book = load_workbook(file, read_only=True, data_only=True)
+        sheet = book[spec["sheet"]] if spec.get("sheet") else book.worksheets[0]
+        header, *lines = ([excel_text(v) for v in line] for line in sheet.iter_rows(values_only=True))
+        book.close()
+        con.execute(f"CREATE OR REPLACE TEMP TABLE {q(table)} ({ROW} BIGINT, "
+                    + ", ".join(f"{q(name or '')} VARCHAR" for name in header) + ")")
+        if lines:
+            con.executemany(f"INSERT INTO {q(table)} VALUES (?{', ?' * len(header)})",
+                            [[n, *line] for n, line in enumerate(lines, 1)])
+    else:
+        raise ValueError(f"{spec['source_system']}: file_format must be csv or xlsx, not {spec['file_format']!r}")
+    return [name for name, *_ in con.execute(f"DESCRIBE {q(table)}").fetchall()[1:]]
 
 
 # ---------------------------------------------------------------- lookups
 
-@dataclass
+@dataclass(frozen=True)
 class Lookup:
-    source: str
+    """A staged customer or product file. columns: its column -> the name it gets in bronze."""
+    table: str
     key: str
-    columns: list[str]          # lookup columns added to bronze (key excluded)
-    output_names: list[str]     # names in the bronze table
-    by_key: dict[str, list[str | None]]
+    columns: dict[str, str]
     file: str
 
 
-def build_lookup(settings: Settings, client: dict[str, Any], spec: dict[str, str],
-                 taken: set[str]) -> Lookup:
-    files = source_files(settings, client, spec["source"])
-    if not files:
-        raise FileNotFoundError(f"No raw file for lookup source {spec['source']}")
-    path = files[-1]  # latest load date
-    table = read_raw(path, source_config(client, spec["source"]))
-    key_idx = table.header.index(spec["key"])
-    columns = [c for c in table.header if c != spec["key"]]
-    idx = [table.header.index(c) for c in columns]
-    by_key: dict[str, list[str | None]] = {}
-    for n, row in enumerate(table.rows, start=1):
-        key = row[key_idx]
-        if key in by_key:
-            raise ValueError(f"Duplicate key {key!r} in {spec['source']} (row {n}); bronze would duplicate lines")
-        by_key[key] = [row[i] for i in idx]  # type: ignore[index]
-    names = [c if c not in taken else f"{spec['source']}_{c}" for c in columns]
-    return Lookup(spec["source"], spec["key"], columns, names, by_key, display_path(settings, path))
+def stage_lookups(con: duckdb.DuckDBPyConnection, settings: Settings, client: dict[str, Any]) -> list[Lookup]:
+    """The newest file of each lookup source. A column name that is already in use gets the source's name in front."""
+    used: set[str] = set()
+    for name in client["bronze"]["transaction_sources"]:
+        for file in source_files(settings, client, name)[:1]:
+            used |= set(stage(con, file, source(client, name), "incoming"))
+    lookups = []
+    for wanted in client["bronze"]["lookups"]:
+        name, key, table = wanted["source"], wanted["key"], f"lookup_{wanted['source']}"
+        files = source_files(settings, client, name)
+        if not files:
+            raise FileNotFoundError(f"{client['client_id']}: no raw file for the lookup {name}")
+        header = stage(con, files[-1], source(client, name), table)
+        repeated = con.execute(f"SELECT {q(key)} FROM {q(table)} GROUP BY 1 HAVING count(*) > 1 LIMIT 1").fetchone()
+        if repeated:
+            raise ValueError(f"{name}: {key} {repeated[0]!r} is in the file twice; its sales would be counted twice")
+        columns = {c: f"{name}_{c}" if c in used else c for c in header if c != key}
+        used |= set(columns.values())
+        lookups.append(Lookup(table, key, columns, recorded_path(settings, files[-1])))
+    return lookups
 
 
-# ---------------------------------------------------------------- table
+# ---------------------------------------------------------------- loading
 
-def bronze_table(client: dict[str, Any]) -> str:
-    return f"{q(schema(client, 'bronze'))}.{q(client['bronze']['table'])}"
-
-
-def existing_columns(con: duckdb.DuckDBPyConnection, client: dict[str, Any]) -> list[str] | None:
-    rows = con.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND "
-                       "table_name = ? ORDER BY ordinal_position",
-                       [schema(client, "bronze"), client["bronze"]["table"]]).fetchall()
-    return [r[0] for r in rows] or None
-
-
-def ensure_table(con: duckdb.DuckDBPyConnection, client: dict[str, Any], business: list[str]) -> None:
-    current = existing_columns(con, client)
-    if current is None:
-        cols = ", ".join(f"{q(c)} VARCHAR" for c in business)
-        meta = ("_client_name VARCHAR NOT NULL, _source_system VARCHAR NOT NULL, _source_file VARCHAR NOT NULL, "
-                "_file_row_number BIGINT NOT NULL, _lookup_files VARCHAR NOT NULL, _batch_id VARCHAR NOT NULL, "
-                "_loaded_at TIMESTAMP NOT NULL, _row_hash VARCHAR NOT NULL")
-        con.execute(f"CREATE TABLE {bronze_table(client)} ({cols}, {meta})")
-    elif current != business + META_COLUMNS:
-        raise ValueError(f"Bronze columns changed. Table: {current[:-len(META_COLUMNS)]}; incoming: {business}")
+def ensure_bronze(con: duckdb.DuckDBPyConnection, client: dict[str, Any], business: list[str]) -> None:
+    """Create the table on the first load; after that, a file with other columns is refused."""
+    con.execute(f"CREATE TABLE IF NOT EXISTS {layer_table(client, 'bronze')} ("
+                + ", ".join([f"{q(c)} VARCHAR" for c in business]
+                            + [f"{c} {kind} NOT NULL" for c, kind in META_TYPES.items()]) + ")")
+    existing = [name for name, *_ in con.execute(f"DESCRIBE {layer_table(client, 'bronze')}").fetchall()]
+    if existing != business + META_COLUMNS:
+        difference = sorted(set(existing) ^ set(business + META_COLUMNS)) or "their order"
+        raise ValueError(f"the file's columns are not the ones bronze was created with; different: {difference}")
 
 
-def already_loaded(con: duckdb.DuckDBPyConnection, client: dict[str, Any], source: str, sha: str) -> bool:
-    return con.execute(f"SELECT count(*) FROM {q(schema(client, 'ops'))}.loaded_files "
-                       "WHERE source_system = ? AND file_sha256 = ?", [source, sha]).fetchone()[0] > 0
+def load_file(con: duckdb.DuckDBPyConnection, settings: Settings, client: dict[str, Any], run_id: str, name: str,
+              file: Path, lookups: list[Lookup]) -> StepResult:
+    ops, recorded = q(schema(client, "ops")), recorded_path(settings, file)
+    with logged_step(con, client, run_id,
+                     StepResult("bronze_load", client["display_name"], name, recorded)) as step:
+        digest = hashlib.sha256(file.read_bytes()).hexdigest()
+        if con.execute(f"FROM {ops}.loaded_files WHERE source_system = ? AND file_sha256 = ?",
+                       [name, digest]).fetchone():
+            step.status, step.error = "skipped", "file already loaded (same sha256)"
+            return step
+        header = stage(con, file, source(client, name), "incoming")
+        step.rows_in = con.execute("SELECT count(*) FROM incoming").fetchone()[0]
+        ensure_bronze(con, client, header + [new for lookup in lookups for new in lookup.columns.values()])
+        batch, loaded_at = uuid4().hex, now()
+        received = [f"incoming.{q(c)}" for c in header]
+        attached = [f"{q(lookup.table)}.{q(c)}" for lookup in lookups for c in lookup.columns]
+        joins = " ".join(f"LEFT JOIN {q(lookup.table)} ON {q(lookup.table)}.{q(lookup.key)} = "
+                         f"incoming.{q(lookup.key)}" for lookup in lookups)
+        # The hash identifies the line as received. chr(0) keeps a missing Excel cell apart from empty text.
+        line_hash = f"sha256(concat_ws(chr(31), {', '.join(f'coalesce({c}, chr(0))' for c in received)}))"
+        con.execute(f"""INSERT INTO {layer_table(client, 'bronze')}
+            SELECT {', '.join(received + attached)}, ?, ?, ?, incoming.{ROW}, ?, ?, ?, {line_hash}
+            FROM incoming {joins} ORDER BY incoming.{ROW}""",
+                    [client["display_name"], name, recorded, ";".join(lookup.file for lookup in lookups), batch,
+                     loaded_at])
+        step.rows_loaded = con.execute(f"SELECT count(*) FROM {layer_table(client, 'bronze')} WHERE _batch_id = ?",
+                                       [batch]).fetchone()[0]
+        con.execute(f"INSERT INTO {ops}.loaded_files VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    [client["display_name"], name, recorded, digest, batch, run_id, step.rows_loaded, loaded_at])
+    return step
 
 
-# ---------------------------------------------------------------- load
-
-def combine(table: Table, lookups: list[Lookup]) -> list[list[str | None]]:
-    out = []
-    for row in table.rows:
-        values: list[str | None] = list(row)
-        for lk in lookups:
-            match = lk.by_key.get(row[table.header.index(lk.key)])  # type: ignore[arg-type]
-            values.extend(match if match is not None else [None] * len(lk.columns))
-        out.append(values)
-    return out
-
-
-def load_file(con: duckdb.DuckDBPyConnection, settings: Settings, client: dict[str, Any], run_id: str,
-              source: str, path: Path, lookups: list[Lookup]) -> RunLogEntry:
-    name = client["display_name"]
-    rel = display_path(settings, path)
-    started = now()
-    if already_loaded(con, client, source, file_sha256(path)):
-        entry = RunLogEntry(PIPELINE, name, source, rel, "skipped", 0, 0, "file already loaded (same sha256)")
-        log_run(con, client, run_id, entry, started, now())
-        return entry
-    rows_in, in_tx = 0, False
-    try:
-        table = read_raw(path, source_config(client, source))
-        rows_in = len(table.rows)
-        business = table.header + [n for lk in lookups for n in lk.output_names]
-        combined = combine(table, lookups)
-        batch_id, loaded_at = uuid.uuid4().hex, now()
-        lookup_files = ";".join(lk.file for lk in lookups)
-        records = []
-        for n, (raw, values) in enumerate(zip(table.rows, combined), start=1):
-            if len(raw) != len(table.header):
-                raise ValueError(f"row {n} has {len(raw)} fields, header has {len(table.header)}")
-            records.append([*values, name, source, rel, n, lookup_files, batch_id, loaded_at, row_hash(raw)])
-        con.execute("BEGIN TRANSACTION")
-        in_tx = True
-        ensure_table(con, client, business)
-        if records:
-            marks = ", ".join(["?"] * (len(business) + len(META_COLUMNS)))
-            con.executemany(f"INSERT INTO {bronze_table(client)} VALUES ({marks})", records)
-        con.execute(f"INSERT INTO {q(schema(client, 'ops'))}.loaded_files VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    [name, source, rel, file_sha256(path), batch_id, run_id, len(records), loaded_at])
-        entry = RunLogEntry(PIPELINE, name, source, rel, "success", rows_in, len(records))
-        log_run(con, client, run_id, entry, started, now())
-        con.execute("COMMIT")
-        in_tx = False
-    except Exception as exc:  # noqa: BLE001 - every failure is logged
-        if in_tx:
-            con.execute("ROLLBACK")
-        entry = RunLogEntry(PIPELINE, name, source, rel, "failed", rows_in, 0, f"{type(exc).__name__}: {exc}")
-        log_run(con, client, run_id, entry, started, now())
-    return entry
-
-
-def load_client(settings: Settings, client: dict[str, Any], run_id: str) -> list[RunLogEntry]:
+def load_client(settings: Settings, client: dict[str, Any], run_id: str) -> list[StepResult]:
     with connect(settings, client) as con:
-        txn_sources = client["bronze"]["transaction_sources"]
-        taken: set[str] = set()
-        for s in txn_sources:
-            for path in source_files(settings, client, s)[:1]:
-                taken |= set(read_raw(path, source_config(client, s)).header)
-        lookups = []
-        for spec in client["bronze"]["lookups"]:
-            lk = build_lookup(settings, client, spec, taken)
-            taken |= set(lk.output_names)
-            lookups.append(lk)
-        return [load_file(con, settings, client, run_id, s, path, lookups)
-                for s in txn_sources for path in source_files(settings, client, s)]
+        lookups = stage_lookups(con, settings, client)
+        return [load_file(con, settings, client, run_id, name, file, lookups)
+                for name in client["bronze"]["transaction_sources"]
+                for file in source_files(settings, client, name)]
 
 
-def run(settings: Settings, only_client: str | None = None) -> tuple[str, list[RunLogEntry]]:
+def run(settings: Settings, only_client: str | None = None) -> tuple[str, list[StepResult]]:
     run_id = new_run_id()
-    results: list[RunLogEntry] = []
-    for client in active_clients(settings, only_client):
-        results.extend(load_client(settings, client, run_id))
-    return run_id, results
-
-
-def iter_failed(results: list[RunLogEntry]) -> Iterator[RunLogEntry]:
-    return (r for r in results if r.status == "failed")
+    return run_id, [step for client in active_clients(settings, only_client)
+                    for step in load_client(settings, client, run_id)]
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client")
-    args = parser.parse_args()
-    run_id, results = run(load_settings(), args.client)
+    run_id, steps = run(load_settings(), requested_client(__doc__))
     print(f"bronze run {run_id}")
-    for r in results:
-        print(f"  {r.status:8} {r.client_name} / {r.source_system:14} rows_in={r.rows_in:5} "
-              f"rows_loaded={r.rows_loaded:5}  {r.source_file}")
-    failed = list(iter_failed(results))
-    for r in failed:
-        print(f"  FAILED {r.source_file}: {r.error}")
-    if failed:
-        raise SystemExit(1)
+    for s in steps:
+        print(f"  {s.status:8} {s.client_name}, {s.source_system}: {s.rows_loaded} of {s.rows_in} lines  {s.source_file}")
+    exit_if_failed(steps)
 
 
 if __name__ == "__main__":
