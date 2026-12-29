@@ -30,7 +30,7 @@
       ${optional}`;
     next.hidden = false;
     document.getElementById("ready").hidden = r.status !== "ready";
-    document.getElementById("work").style.order = r.status === "ready" ? 1 : -1;
+    document.getElementById("work").hidden = r.status === "ready";
   }
 
   async function check(body, query) {
